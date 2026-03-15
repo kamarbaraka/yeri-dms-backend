@@ -45,7 +45,17 @@ pub async fn seed_database(
         af.cmp(bf)
     });
 
-    for file_path in files {
+    let (mut migration, mut other): (Vec<PathBuf>, Vec<PathBuf>) = files
+        .into_iter()
+        .partition(|p| {
+            p.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("migration.sql"))
+        });
+
+    migration.append(&mut other);
+
+    for file_path in migration {
         let file_name = file_path
             .file_name()
             .and_then(|s| s.to_str())
@@ -58,9 +68,20 @@ pub async fn seed_database(
             .unwrap_or("")
             .to_ascii_lowercase();
 
+        let is_migration = file_name.eq_ignore_ascii_case("migration.sql");
+
         if ext == "dmp" {
             tracing::info!(seed_file = %file_name, "Executing seed file");
-            seed_dump_via_pg_restore(&conn, &file_path, &file_name).await?;
+            match seed_dump_via_pg_restore(&conn, &file_path, &file_name).await {
+                Ok(()) => {}
+                Err(e) => {
+                    if is_migration {
+                        return Err(e);
+                    }
+                    tracing::error!(seed_file = %file_name, error = %e, "Seed file failed; continuing");
+                    continue;
+                }
+            }
             continue;
         }
 
@@ -70,26 +91,187 @@ pub async fn seed_database(
             .await
             .map_err(|e| StartupError::Seed(format!("{} ({})", file_name, e)))?;
 
-        let mut tx: Transaction<'_, Postgres> = pool
-            .begin()
-            .await
-            .map_err(|e| StartupError::Seed(format!("{} ({})", file_name, e)))?;
-
-        let result = sqlx::query(&sql).execute(&mut *tx).await;
-        match result {
-            Ok(_) => {
-                tx.commit()
-                    .await
-                    .map_err(|e| StartupError::Seed(format!("{} ({})", file_name, e)))?;
+        let mut tx: Transaction<'_, Postgres> = match pool.begin().await {
+            Ok(v) => v,
+            Err(e) => {
+                let err = StartupError::Seed(format!("{} ({})", file_name, e));
+                if is_migration {
+                    return Err(err);
+                }
+                tracing::error!(seed_file = %file_name, error = %err, "Seed file failed; continuing");
+                continue;
             }
-            Err(_e) => {
+        };
+
+        let exec_result = execute_sql_script(&mut tx, &sql).await;
+        match exec_result {
+            Ok(()) => {
+                if let Err(e) = tx.commit().await {
+                    let err = StartupError::Seed(format!("{} ({})", file_name, e));
+                    if is_migration {
+                        return Err(err);
+                    }
+                    tracing::error!(seed_file = %file_name, error = %err, "Seed file failed; continuing");
+                    continue;
+                }
+            }
+            Err(e) => {
                 let _ = tx.rollback().await;
-                return Err(StartupError::Seed(file_name));
+                let err = StartupError::Seed(format!("{} ({})", file_name, e));
+                if is_migration {
+                    return Err(StartupError::Seed(file_name));
+                }
+                tracing::error!(seed_file = %file_name, error = %err, "Seed file failed; continuing");
+                continue;
             }
         }
     }
 
     Ok(())
+}
+
+async fn execute_sql_script(
+    tx: &mut Transaction<'_, Postgres>,
+    script: &str,
+) -> Result<(), sqlx::Error> {
+    let statements = split_sql_statements(script);
+    for stmt in statements {
+        let stmt = stmt.trim();
+        if stmt.is_empty() {
+            continue;
+        }
+        sqlx::query(stmt).execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
+fn split_sql_statements(script: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+
+    let mut chars = script.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    let mut dollar_tag: Option<String> = None;
+
+    while let Some(c) = chars.next() {
+        if in_line_comment {
+            current.push(c);
+            if c == '\n' {
+                in_line_comment = false;
+            }
+            continue;
+        }
+
+        if in_block_comment {
+            current.push(c);
+            if c == '*' {
+                if matches!(chars.peek(), Some('/')) {
+                    current.push('/');
+                    let _ = chars.next();
+                    in_block_comment = false;
+                }
+            }
+            continue;
+        }
+
+        if let Some(tag) = &dollar_tag {
+            current.push(c);
+            if c == '$' {
+                if current.ends_with(tag) {
+                    dollar_tag = None;
+                }
+            }
+            continue;
+        }
+
+        if !in_single && !in_double {
+            if c == '-' {
+                if matches!(chars.peek(), Some('-')) {
+                    current.push(c);
+                    current.push('-');
+                    let _ = chars.next();
+                    in_line_comment = true;
+                    continue;
+                }
+            }
+
+            if c == '/' {
+                if matches!(chars.peek(), Some('*')) {
+                    current.push(c);
+                    current.push('*');
+                    let _ = chars.next();
+                    in_block_comment = true;
+                    continue;
+                }
+            }
+
+            if c == '$' {
+                let mut tag = String::from("$");
+                let mut lookahead = String::new();
+                while let Some(nc) = chars.peek() {
+                    if *nc == '$' {
+                        break;
+                    }
+                    if nc.is_alphanumeric() || *nc == '_' {
+                        lookahead.push(*nc);
+                        let _ = chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                if matches!(chars.peek(), Some('$')) {
+                    tag.push_str(&lookahead);
+                    tag.push('$');
+                    current.push('$');
+                    current.push_str(&lookahead);
+                    current.push('$');
+                    let _ = chars.next();
+                    dollar_tag = Some(tag);
+                    continue;
+                }
+                current.push('$');
+                current.push_str(&lookahead);
+                continue;
+            }
+        }
+
+        if c == '\'' && !in_double {
+            current.push(c);
+            if in_single {
+                if matches!(chars.peek(), Some('\'')) {
+                    current.push('\'');
+                    let _ = chars.next();
+                } else {
+                    in_single = false;
+                }
+            } else {
+                in_single = true;
+            }
+            continue;
+        }
+
+        if c == '"' && !in_single {
+            current.push(c);
+            in_double = !in_double;
+            continue;
+        }
+
+        if c == ';' && !in_single && !in_double {
+            out.push(std::mem::take(&mut current));
+            continue;
+        }
+
+        current.push(c);
+    }
+
+    if !current.trim().is_empty() {
+        out.push(current);
+    }
+
+    out
 }
 
 async fn seed_dump_via_pg_restore(
