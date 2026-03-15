@@ -39,7 +39,7 @@ pub struct AppConfig {
     pub ssl_bypass: SslBypassConfig,
     pub server_port: u16,
     pub jwt_secret: String,
-    pub jwt_exp_seconds: u64,
+    pub jwt_expiry_ms: u64,
 }
 
 #[derive(Debug, Error)]
@@ -124,18 +124,39 @@ impl AppConfig {
             .unwrap_or(8080);
 
         let jwt_secret = get_required("JWT_SECRET")?;
-        let jwt_exp_seconds = env::var("JWT_EXP_SECONDS")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .map(|v| {
-                v.parse::<u64>().map_err(|_| ConfigError::InvalidVar {
-                    var: "JWT_EXP_SECONDS".to_string(),
-                    reason: "must be a valid number of seconds".to_string(),
-                })
-            })
-            .transpose()?
-            .unwrap_or(3600);
+        let jwt_expiry_ms = match env::var("JWT_EXPIRY_MS") {
+            Ok(v) => {
+                let v = v.trim();
+                if v.is_empty() {
+                    None
+                } else {
+                    Some(v.parse::<u64>().map_err(|_| ConfigError::InvalidVar {
+                        var: "JWT_EXPIRY_MS".to_string(),
+                        reason: "must be a valid number of milliseconds".to_string(),
+                    })?)
+                }
+            }
+            Err(_) => None,
+        };
+
+        let jwt_expiry_ms = match jwt_expiry_ms {
+            Some(ms) => ms,
+            None => match env::var("JWT_EXP_SECONDS") {
+                Ok(v) => {
+                    let v = v.trim();
+                    if v.is_empty() {
+                        3600 * 1000
+                    } else {
+                        let secs = v.parse::<u64>().map_err(|_| ConfigError::InvalidVar {
+                            var: "JWT_EXP_SECONDS".to_string(),
+                            reason: "must be a valid number of seconds".to_string(),
+                        })?;
+                        secs.saturating_mul(1000)
+                    }
+                }
+                Err(_) => 3600 * 1000,
+            },
+        };
 
         Ok(Self {
             database: DatabaseConfig {
@@ -158,7 +179,7 @@ impl AppConfig {
             },
             server_port,
             jwt_secret,
-            jwt_exp_seconds,
+            jwt_expiry_ms,
         })
     }
 

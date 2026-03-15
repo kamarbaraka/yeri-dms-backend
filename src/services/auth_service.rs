@@ -56,7 +56,7 @@ pub async fn login(
     let roles = role_repository::find_active_role_names_for_user(pool, user.app_user_id).await?;
 
     let key = HS256Key::from_bytes(config.jwt_secret.as_bytes());
-    let expires = Utc::now() + ChronoDuration::seconds(config.jwt_exp_seconds as i64);
+    let expires = Utc::now() + ChronoDuration::milliseconds(config.jwt_expiry_ms as i64);
 
     let claims = Claims::with_custom_claims(
         JwtCustomClaims {
@@ -66,7 +66,7 @@ pub async fn login(
             last_name: user.last_name.clone(),
             email: user.email.clone(),
         },
-        Duration::from_secs(config.jwt_exp_seconds),
+        Duration::from_millis(config.jwt_expiry_ms),
     );
 
     let token = key
