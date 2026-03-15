@@ -27,6 +27,7 @@ pub struct LoginResult {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct JwtCustomClaims {
     app_user_id: i64,
+    user_session_id: i64,
     username: String,
     first_name: Option<String>,
     last_name: Option<String>,
@@ -41,6 +42,8 @@ pub async fn login(
     user_agent: &str,
     ip_address: Option<IpAddr>,
 ) -> Result<LoginResult, AuthError> {
+    let mut tx = pool.begin().await.map_err(|_| AuthError::DatabaseError)?;
+
     let user = user_repository::find_by_username(pool, username)
         .await?
         .ok_or(AuthError::InvalidCredentials)?;
@@ -58,9 +61,19 @@ pub async fn login(
     let key = HS256Key::from_bytes(config.jwt_secret.as_bytes());
     let expires = Utc::now() + ChronoDuration::milliseconds(config.jwt_expiry_ms as i64);
 
+    let user_session_id = session_repository::create_session_returning_id(
+        &mut *tx,
+        user.app_user_id,
+        user_agent,
+        ip_address,
+        expires,
+    )
+    .await?;
+
     let claims = Claims::with_custom_claims(
         JwtCustomClaims {
             app_user_id: user.app_user_id,
+            user_session_id,
             username: user.username.clone(),
             first_name: user.first_name.clone(),
             last_name: user.last_name.clone(),
@@ -73,15 +86,8 @@ pub async fn login(
         .authenticate(claims)
         .map_err(|_| AuthError::SystemError)?;
 
-    session_repository::create_session(
-        pool,
-        user.app_user_id,
-        user_agent,
-        ip_address,
-        &token,
-        expires,
-    )
-    .await?;
+    session_repository::set_session_token(&mut *tx, user_session_id, &token).await?;
+    tx.commit().await.map_err(|_| AuthError::DatabaseError)?;
 
     Ok(LoginResult {
         app_user_id: user.app_user_id,
