@@ -52,6 +52,39 @@ impl ErrorResponse {
             }),
         )
     }
+
+    pub fn auth_header_missing() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(Self {
+                status: "error",
+                code: "AUTH_HEADER_MISSING".to_string(),
+                message: "Authorization header is required".to_string(),
+            }),
+        )
+    }
+
+    pub fn invalid_token() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(Self {
+                status: "error",
+                code: "INVALID_TOKEN".to_string(),
+                message: "Authentication token is invalid or expired".to_string(),
+            }),
+        )
+    }
+
+    pub fn session_not_found() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(Self {
+                status: "error",
+                code: "SESSION_NOT_FOUND".to_string(),
+                message: "Session does not exist or has already expired".to_string(),
+            }),
+        )
+    }
 }
 
 impl IntoResponse for ErrorResponse {

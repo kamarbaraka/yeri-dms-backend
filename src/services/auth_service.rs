@@ -15,6 +15,7 @@ use crate::{
         session_repository,
         user_repository,
     },
+    services::jwt_claims::JwtCustomClaims,
 };
 
 #[derive(Debug, Clone)]
@@ -22,16 +23,6 @@ pub struct LoginResult {
     pub app_user_id: i64,
     pub token: String,
     pub profile: UserProfile,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct JwtCustomClaims {
-    app_user_id: i64,
-    user_session_id: i64,
-    username: String,
-    first_name: Option<String>,
-    last_name: Option<String>,
-    email: String,
 }
 
 pub async fn login(

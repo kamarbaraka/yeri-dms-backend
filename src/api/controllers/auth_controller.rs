@@ -12,8 +12,10 @@ use serde::de::DeserializeOwned;
 use validator::Validate;
 
 use crate::{
+    api::extractors::auth_extractor::AuthenticatedClaims,
     domain::errors::{api_error::ErrorResponse, auth_error::AuthError},
     services::auth_service,
+    services::logout_service,
     AppState,
 };
 
@@ -26,6 +28,77 @@ pub struct LoginRequest {
     #[serde(deserialize_with = "deserialize_trim")]
     #[validate(length(min = 1, max = 254))]
     pub password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LogoutResponse {
+    pub status: &'static str,
+    pub message: &'static str,
+}
+
+pub async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    claims: AuthenticatedClaims,
+) -> impl IntoResponse {
+    let correlation_id = headers
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+    tracing::info!(
+        event = "logout_attempt",
+        correlation_id = %correlation_id,
+        app_user_id = claims.app_user_id,
+        "Logout attempt"
+    );
+
+    let res = logout_service::logout(
+        &state.config,
+        &state.db_pool,
+        claims.app_user_id,
+        claims.user_session_id,
+    )
+    .await;
+
+    match res {
+        Ok(()) => {
+            tracing::info!(
+                event = "logout_success",
+                correlation_id = %correlation_id,
+                app_user_id = claims.app_user_id,
+                "Logout success"
+            );
+
+            (
+                StatusCode::OK,
+                Json(LogoutResponse {
+                    status: "success",
+                    message: "Logout successful",
+                }),
+            )
+                .into_response()
+        }
+        Err(e) => {
+            let (status, body) = match e {
+                logout_service::LogoutError::InvalidToken => ErrorResponse::invalid_token(),
+                logout_service::LogoutError::SessionNotFound => ErrorResponse::session_not_found(),
+                logout_service::LogoutError::SystemError => ErrorResponse::system(),
+            };
+
+            tracing::warn!(
+                event = "logout_failure",
+                correlation_id = %correlation_id,
+                app_user_id = claims.app_user_id,
+                status = status.as_u16(),
+                "Logout failure"
+            );
+
+            (status, body).into_response()
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]

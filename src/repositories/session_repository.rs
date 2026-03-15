@@ -5,6 +5,13 @@ use sqlx::{Executor, Postgres, Row};
 
 use crate::domain::errors::auth_error::AuthError;
 
+#[derive(Debug, Clone)]
+pub struct SessionState {
+    pub app_user_id: i64,
+    pub is_revoked: bool,
+    pub expires_at: DateTime<Utc>,
+}
+
 pub async fn create_session_returning_id<'e, E>(
     executor: E,
     app_user_id: i64,
@@ -66,4 +73,63 @@ where
     .map_err(|_| AuthError::DatabaseError)?;
 
     Ok(())
+}
+
+pub async fn find_session_state_by_id<'e, E>(
+    executor: E,
+    user_session_id: i64,
+) -> Result<Option<SessionState>, AuthError>
+where
+    E: Executor<'e, Database = Postgres>,
+{
+    let row = sqlx::query(
+        r#"
+        SELECT app_user_id, is_revoked, expires_at
+        FROM dmsapp.user_session
+        WHERE user_session_id = $1
+        "#,
+    )
+    .bind(user_session_id)
+    .fetch_optional(executor)
+    .await
+    .map_err(|_| AuthError::DatabaseError)?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+
+    let app_user_id = row.try_get::<i64, _>("app_user_id").map_err(|_| AuthError::DatabaseError)?;
+    let is_revoked = row.try_get::<bool, _>("is_revoked").map_err(|_| AuthError::DatabaseError)?;
+    let expires_at = row
+        .try_get::<DateTime<Utc>, _>("expires_at")
+        .map_err(|_| AuthError::DatabaseError)?;
+
+    Ok(Some(SessionState {
+        app_user_id,
+        is_revoked,
+        expires_at,
+    }))
+}
+
+pub async fn revoke_session_by_id<'e, E>(
+    executor: E,
+    user_session_id: i64,
+) -> Result<u64, AuthError>
+where
+    E: Executor<'e, Database = Postgres>,
+{
+    let res = sqlx::query(
+        r#"
+        UPDATE dmsapp.user_session
+        SET is_revoked = TRUE,
+            updated_at = now()
+        WHERE user_session_id = $1
+        "#,
+    )
+    .bind(user_session_id)
+    .execute(executor)
+    .await
+    .map_err(|_| AuthError::DatabaseError)?;
+
+    Ok(res.rows_affected())
 }
