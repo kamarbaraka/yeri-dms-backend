@@ -1,19 +1,18 @@
 use std::time::{Duration, Instant};
 
-use isahc::AsyncReadResponseExt;
 use serde_json::Value;
 
 use crate::{
     config::app_config::AppConfig,
-    infrastructure::http::isahc_client::build_http_client,
+    infrastructure::http::reqwest_client::build_http_client,
     startup::startup_error::StartupError,
 };
 
 #[derive(Clone)]
 pub struct AlfrescoClient {
     base_url: String,
-    strict_client: isahc::HttpClient,
-    insecure_client: isahc::HttpClient,
+    strict_client: reqwest::Client,
+    insecure_client: reqwest::Client,
 }
 
 impl AlfrescoClient {
@@ -48,8 +47,9 @@ impl AlfrescoClient {
         };
 
         let start = Instant::now();
-        let mut response = client
-            .get_async(&url)
+        let response = client
+            .get(url.clone())
+            .send()
             .await
             .map_err(|_| StartupError::Alfresco(url.clone()))?;
 
