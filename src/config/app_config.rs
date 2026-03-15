@@ -37,6 +37,7 @@ pub struct AppConfig {
     pub alfresco: AlfrescoConfig,
     pub cors: CorsConfig,
     pub ssl_bypass: SslBypassConfig,
+    pub server_port: u16,
 }
 
 #[derive(Debug, Error)]
@@ -106,6 +107,19 @@ impl AppConfig {
             }
         })?;
 
+        let server_port = env::var("SERVER_PORT")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                v.parse::<u16>().map_err(|_| ConfigError::InvalidVar {
+                    var: "SERVER_PORT".to_string(),
+                    reason: "must be a valid numeric port".to_string(),
+                })
+            })
+            .transpose()?
+            .unwrap_or(8080);
+
         Ok(Self {
             database: DatabaseConfig {
                 host: db_host,
@@ -125,6 +139,7 @@ impl AppConfig {
             ssl_bypass: SslBypassConfig {
                 hosts: ssl_bypass_hosts,
             },
+            server_port,
         })
     }
 

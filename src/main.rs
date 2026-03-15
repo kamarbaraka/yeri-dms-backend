@@ -46,9 +46,9 @@ async fn main() {
         alfresco: initialized.alfresco,
     };
 
-    let app: Router = api::router::build_router(state);
+    let addr = SocketAddr::from(([0, 0, 0, 0], state.config.server_port));
 
-    let addr: SocketAddr = "0.0.0.0:8080".parse().expect("valid bind addr");
+    let app: Router = api::router::build_router(state);
     tracing::info!(listen_addr = %addr, "Starting REST server");
 
     let listener = tokio::net::TcpListener::bind(addr)
