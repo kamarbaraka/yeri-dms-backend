@@ -38,6 +38,8 @@ pub struct AppConfig {
     pub cors: CorsConfig,
     pub ssl_bypass: SslBypassConfig,
     pub server_port: u16,
+    pub jwt_secret: String,
+    pub jwt_exp_seconds: u64,
 }
 
 #[derive(Debug, Error)]
@@ -62,6 +64,7 @@ impl AppConfig {
             "ALFRESCO_PROTOCOL",
             "ALFRESCO_HOST",
             "ALFRESCO_PORT",
+            "JWT_SECRET",
         ];
 
         let mut missing: Vec<&str> = Vec::new();
@@ -120,6 +123,20 @@ impl AppConfig {
             .transpose()?
             .unwrap_or(8080);
 
+        let jwt_secret = get_required("JWT_SECRET")?;
+        let jwt_exp_seconds = env::var("JWT_EXP_SECONDS")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                v.parse::<u64>().map_err(|_| ConfigError::InvalidVar {
+                    var: "JWT_EXP_SECONDS".to_string(),
+                    reason: "must be a valid number of seconds".to_string(),
+                })
+            })
+            .transpose()?
+            .unwrap_or(3600);
+
         Ok(Self {
             database: DatabaseConfig {
                 host: db_host,
@@ -140,6 +157,8 @@ impl AppConfig {
                 hosts: ssl_bypass_hosts,
             },
             server_port,
+            jwt_secret,
+            jwt_exp_seconds,
         })
     }
 

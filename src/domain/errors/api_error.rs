@@ -1,0 +1,61 @@
+use axum::{http::StatusCode, response::{IntoResponse, Response}, Json};
+use serde::Serialize;
+
+#[derive(Debug, Serialize)]
+pub struct ErrorResponse {
+    pub status: &'static str,
+    pub code: String,
+    pub message: String,
+}
+
+impl ErrorResponse {
+    pub fn validation(message: impl Into<String>) -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(Self {
+                status: "error",
+                code: "VALIDATION_ERROR".to_string(),
+                message: message.into(),
+            }),
+        )
+    }
+
+    pub fn invalid_credentials() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(Self {
+                status: "error",
+                code: "INVALID_CREDENTIALS".to_string(),
+                message: "Invalid username or password".to_string(),
+            }),
+        )
+    }
+
+    pub fn account_disabled() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::FORBIDDEN,
+            Json(Self {
+                status: "error",
+                code: "ACCOUNT_DISABLED".to_string(),
+                message: "User account is inactive".to_string(),
+            }),
+        )
+    }
+
+    pub fn system() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(Self {
+                status: "error",
+                code: "SYSTEM_ERROR".to_string(),
+                message: "Internal server error".to_string(),
+            }),
+        )
+    }
+}
+
+impl IntoResponse for ErrorResponse {
+    fn into_response(self) -> Response {
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(self)).into_response()
+    }
+}

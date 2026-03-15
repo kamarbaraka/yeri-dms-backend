@@ -7,9 +7,12 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod api;
 mod config;
+mod domain;
 mod infrastructure;
 mod integrations;
 mod observability;
+mod repositories;
+mod services;
 mod startup;
 
 use config::app_config::AppConfig;
@@ -55,7 +58,7 @@ async fn main() {
         .await
         .expect("bind");
 
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");

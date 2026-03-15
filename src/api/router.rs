@@ -10,6 +10,7 @@ use tower_http::{
 
 use crate::{
     observability::{handlers, middleware::metrics_middleware},
+    api::routes,
     AppState,
 };
 
@@ -38,6 +39,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(handlers::health))
         .route("/ready", get(handlers::ready))
         .route("/metrics", get(handlers::metrics_endpoint))
+        .nest("/auth", routes::auth_routes::router())
         .with_state(state)
         .layer(
             ServiceBuilder::new()

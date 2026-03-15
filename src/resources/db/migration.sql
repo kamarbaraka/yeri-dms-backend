@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS dmsapp.app_user (
     password VARCHAR(254) NOT NULL ,
     cmis_person_id VARCHAR(60) UNIQUE NOT NULL ,
     cmis_basic_auth_token TEXT NOT NULL ,
+    profile_url TEXT ,
     is_active BOOLEAN NOT NULL DEFAULT TRUE ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP ,
     created_by BIGINT REFERENCES dmsapp.app_user(app_user_id) ,
