@@ -1,7 +1,5 @@
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-
 use crate::{
     config::app_config::AppConfig,
     infrastructure::http::reqwest_client::build_http_client,
@@ -51,20 +49,12 @@ impl AlfrescoClient {
             .get(url.clone())
             .send()
             .await
-            .map_err(|_| StartupError::Alfresco(url.clone()))?;
+            .map_err(|e| StartupError::Alfresco(format!("{} ({})", url.clone(), e)))?;
 
         let status = response.status().as_u16();
-        let _body: Value = response
-            .json()
-            .await
-            .map_err(|_| StartupError::Alfresco(url.clone()))?;
 
         let elapsed = start.elapsed();
 
-        if status >= 200 && status < 300 {
-            Ok((status, elapsed))
-        } else {
-            Err(StartupError::Alfresco(format!("{} (status={})", url, status)))
-        }
+        Ok((status, elapsed))
     }
 }

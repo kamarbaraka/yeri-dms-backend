@@ -37,11 +37,12 @@ pub async fn initialize() -> Result<InitializedApp, StartupError> {
     let alfresco = AlfrescoClient::new(&config, Duration::from_secs(5))?;
 
     let bypass_ssl = config.should_bypass_ssl_for_host(&config.alfresco.host);
-    let (_status, latency) = alfresco
+    let (status, latency) = alfresco
         .discovery_check(bypass_ssl)
         .await
-        .map_err(|_| StartupError::Alfresco(config.alfresco_base_url()))?;
+        .map_err(|e| StartupError::Alfresco(e.to_string()))?;
     metrics::observe_alfresco_latency("discovery", latency);
+    tracing::info!(alfresco_status = status, stage = "alfresco_connectivity_check", "Alfresco reachable");
 
     if config.database.seed_enabled {
         tracing::info!(stage = "database_seeding", "Starting database seed");
