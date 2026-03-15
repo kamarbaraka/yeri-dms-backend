@@ -13,7 +13,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct AuthenticatedClaims {
     pub app_user_id: i64,
-    pub username: String,
+    pub _username: String,
     pub user_session_id: i64,
 }
 
@@ -56,7 +56,7 @@ impl FromRequestParts<AppState> for AuthenticatedClaims {
 
         Ok(Self {
             app_user_id: custom.app_user_id,
-            username: custom.username,
+            _username: custom.username,
             user_session_id: custom.user_session_id,
         })
     }
