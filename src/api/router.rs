@@ -43,6 +43,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/category", routes::category_routes::router())
         .nest("/file", routes::file_routes::router())
         .nest("/group", routes::group_routes::router())
+        .nest("/role", routes::role_routes::router())
         .with_state(state)
         .layer(
             ServiceBuilder::new()

@@ -108,6 +108,17 @@ impl ErrorResponse {
         )
     }
 
+    pub fn not_found(message: impl Into<String>) -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::NOT_FOUND,
+            Json(Self {
+                status: "error",
+                code: "NOT_FOUND".to_string(),
+                message: message.into(),
+            }),
+        )
+    }
+
     pub fn file_group_exists() -> (StatusCode, Json<Self>) {
         (
             StatusCode::CONFLICT,
