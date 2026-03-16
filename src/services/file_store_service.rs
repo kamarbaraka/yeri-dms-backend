@@ -104,10 +104,19 @@ pub async fn upload_file(
         .await
         .map_err(map_cmis_err)?;
 
-    let file_url = format!(
-        "/alfresco/api/-default-/public/cmis/versions/1.1/browser/root/{}",
-        uploaded.cmis_stream_name
-    );
+    let cmis_path = group.cmis_path.trim_matches('/');
+    let file_url = if cmis_path.is_empty() {
+        format!(
+            "/alfresco/api/-default-/public/cmis/versions/1.1/browser/root/{}",
+            uploaded.cmis_stream_name
+        )
+    } else {
+        format!(
+            "/alfresco/api/-default-/public/cmis/versions/1.1/browser/root/{}/{}",
+            cmis_path,
+            uploaded.cmis_stream_name
+        )
+    };
 
     file_store_repository::insert(
         pool,
