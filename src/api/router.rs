@@ -40,6 +40,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/ready", get(handlers::ready))
         .route("/metrics", get(handlers::metrics_endpoint))
         .nest("/auth", routes::auth_routes::router())
+        .nest("/group", routes::group_routes::router())
         .with_state(state)
         .layer(
             ServiceBuilder::new()

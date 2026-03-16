@@ -66,6 +66,7 @@ pub async fn login(
             app_user_id: user.app_user_id,
             user_session_id,
             username: user.username.clone(),
+            roles: roles.clone(),
             first_name: user.first_name.clone(),
             last_name: user.last_name.clone(),
             email: user.email.clone(),

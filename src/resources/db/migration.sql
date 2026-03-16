@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS dmsapp.file_group (
     updated_by BIGINT NOT NULL REFERENCES dmsapp.app_user(app_user_id)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_file_group_name ON dmsapp.file_group (name);
+
 -- File categories
 CREATE TABLE IF NOT EXISTS dmsapp.file_category (
     file_category_id BIGSERIAL PRIMARY KEY ,

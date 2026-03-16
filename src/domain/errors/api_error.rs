@@ -85,6 +85,39 @@ impl ErrorResponse {
             }),
         )
     }
+
+    pub fn unauthorized() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(Self {
+                status: "error",
+                code: "UNAUTHORIZED".to_string(),
+                message: "Authentication required".to_string(),
+            }),
+        )
+    }
+
+    pub fn forbidden() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::FORBIDDEN,
+            Json(Self {
+                status: "error",
+                code: "FORBIDDEN".to_string(),
+                message: "You do not have permission to access this resource".to_string(),
+            }),
+        )
+    }
+
+    pub fn file_group_exists() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::CONFLICT,
+            Json(Self {
+                status: "error",
+                code: "FILE_GROUP_EXISTS".to_string(),
+                message: "File group name already exists".to_string(),
+            }),
+        )
+    }
 }
 
 impl IntoResponse for ErrorResponse {

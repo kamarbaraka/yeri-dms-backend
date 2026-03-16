@@ -52,6 +52,8 @@ pub async fn logout(
         event = "logout_attempt",
         correlation_id = %correlation_id,
         app_user_id = claims.app_user_id,
+        username = %claims.username,
+        is_admin = claims.roles.iter().any(|r| r.eq_ignore_ascii_case("admin")),
         "Logout attempt"
     );
 

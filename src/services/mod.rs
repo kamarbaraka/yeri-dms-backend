@@ -1,3 +1,4 @@
 pub mod auth_service;
 pub mod jwt_claims;
+pub mod file_group_service;
 pub mod logout_service;

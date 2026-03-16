@@ -17,12 +17,14 @@ mod startup;
 
 use config::app_config::AppConfig;
 use integrations::alfresco::client::AlfrescoClient;
+use infrastructure::http::reqwest_client::build_http_client;
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: AppConfig,
     pub db_pool: PgPool,
     pub alfresco: AlfrescoClient,
+    pub alfresco_http_client: reqwest::Client,
 }
 
 #[tokio::main]
@@ -47,6 +49,8 @@ async fn main() {
         config: initialized.config,
         db_pool: initialized.db_pool,
         alfresco: initialized.alfresco,
+        alfresco_http_client: build_http_client(std::time::Duration::from_secs(30), false)
+            .expect("http client"),
     };
 
     let addr = SocketAddr::from(([0, 0, 0, 0], state.config.server_port));
