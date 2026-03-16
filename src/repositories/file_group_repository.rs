@@ -29,6 +29,13 @@ pub struct FileGroupState {
     pub is_active: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct FileGroupUploadTarget {
+    pub app_user_id: i64,
+    pub is_active: bool,
+    pub cmis_path: String,
+}
+
 pub async fn insert(
     pool: &PgPool,
     app_user_id: i64,
@@ -209,6 +216,27 @@ pub async fn find_state_by_id(pool: &PgPool, file_group_id: i64) -> Result<Optio
     Ok(Some(FileGroupState {
         app_user_id: r.try_get("app_user_id").map_err(|_| AuthError::DatabaseError)?,
         is_active: r.try_get("is_active").map_err(|_| AuthError::DatabaseError)?,
+    }))
+}
+
+pub async fn find_upload_target_by_id(
+    pool: &PgPool,
+    file_group_id: i64,
+) -> Result<Option<FileGroupUploadTarget>, AuthError> {
+    let row = sqlx::query(
+        r#"SELECT app_user_id, is_active, cmis_path FROM dmsapp.file_group WHERE file_group_id = $1"#,
+    )
+    .bind(file_group_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| AuthError::DatabaseError)?;
+
+    let Some(r) = row else { return Ok(None); };
+
+    Ok(Some(FileGroupUploadTarget {
+        app_user_id: r.try_get("app_user_id").map_err(|_| AuthError::DatabaseError)?,
+        is_active: r.try_get("is_active").map_err(|_| AuthError::DatabaseError)?,
+        cmis_path: r.try_get("cmis_path").map_err(|_| AuthError::DatabaseError)?,
     }))
 }
 

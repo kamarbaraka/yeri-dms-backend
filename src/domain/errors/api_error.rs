@@ -129,6 +129,17 @@ impl ErrorResponse {
             }),
         )
     }
+
+    pub fn file_exists() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::CONFLICT,
+            Json(Self {
+                status: "error",
+                code: "FILE_EXISTS".to_string(),
+                message: "A file with this name already exists in the group".to_string(),
+            }),
+        )
+    }
 }
 
 impl IntoResponse for ErrorResponse {
