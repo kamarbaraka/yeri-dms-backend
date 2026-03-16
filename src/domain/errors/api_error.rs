@@ -118,6 +118,17 @@ impl ErrorResponse {
             }),
         )
     }
+
+    pub fn category_exists() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::CONFLICT,
+            Json(Self {
+                status: "error",
+                code: "CATEGORY_EXISTS".to_string(),
+                message: "File category name already exists".to_string(),
+            }),
+        )
+    }
 }
 
 impl IntoResponse for ErrorResponse {
