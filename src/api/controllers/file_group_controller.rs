@@ -126,12 +126,14 @@ pub async fn create(
                 .into_response()
         }
         Err(e) => {
+            let error_dbg = format!("{e:?}");
             let (status, body) = map_error(e);
             tracing::warn!(
                 event = "file_group_create_failure",
                 correlation_id = %correlation_id,
                 app_user_id = user.app_user_id,
                 status = status.as_u16(),
+                error = %error_dbg,
                 "Create file group failure"
             );
             (status, body).into_response()

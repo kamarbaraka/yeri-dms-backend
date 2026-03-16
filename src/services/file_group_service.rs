@@ -211,6 +211,9 @@ fn map_auth_err(e: AuthError) -> FileGroupError {
 
 fn map_cmis_err(e: CmisError) -> FileGroupError {
     match e {
+        CmisError::Unauthorized => FileGroupError::Unauthorized,
+        CmisError::Conflict => FileGroupError::FileGroupExists,
+        CmisError::UnexpectedStatus(_) => FileGroupError::System,
         CmisError::Http => FileGroupError::System,
         CmisError::InvalidResponse => FileGroupError::System,
     }

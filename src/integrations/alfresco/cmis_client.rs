@@ -20,6 +20,12 @@ pub struct CreatedFolder {
 pub enum CmisError {
     #[error("cmis_http_error")]
     Http,
+    #[error("cmis_unauthorized")]
+    Unauthorized,
+    #[error("cmis_conflict")]
+    Conflict,
+    #[error("cmis_unexpected_status")]
+    UnexpectedStatus(StatusCode),
     #[error("cmis_invalid_response")]
     InvalidResponse,
 }
@@ -49,20 +55,35 @@ impl CmisClient {
             .text("propertyId[1]", "cmis:name")
             .text("propertyValue[1]", name.to_string());
 
+        let auth_header_value = if cmis_basic_auth_token
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("basic ")
+        {
+            cmis_basic_auth_token.to_string()
+        } else {
+            format!("Basic {}", cmis_basic_auth_token)
+        };
+
         let res = self
             .http
             .post(&url)
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Basic {}", cmis_basic_auth_token),
-            )
+            .header(reqwest::header::AUTHORIZATION, auth_header_value)
             .multipart(form)
             .send()
             .await
             .map_err(|_| CmisError::Http)?;
 
+        if res.status() == StatusCode::UNAUTHORIZED || res.status() == StatusCode::FORBIDDEN {
+            return Err(CmisError::Unauthorized);
+        }
+
+        if res.status() == StatusCode::CONFLICT {
+            return Err(CmisError::Conflict);
+        }
+
         if res.status() != StatusCode::CREATED {
-            return Err(CmisError::Http);
+            return Err(CmisError::UnexpectedStatus(res.status()));
         }
 
         let payload: CmisCreateFolderResponse = res.json().await.map_err(|_| CmisError::InvalidResponse)?;
