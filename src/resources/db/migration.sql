@@ -116,10 +116,6 @@ CREATE TABLE IF NOT EXISTS dmsapp.file_store (
 CREATE INDEX IF NOT EXISTS idx_file_store_file_store_id ON dmsapp.file_store(file_store_id);
 CREATE INDEX IF NOT EXISTS idx_file_store_created_at ON dmsapp.file_store(created_at DESC);
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_file_store_group_name_active
-    ON dmsapp.file_store (file_group_id, name)
-    WHERE is_active = TRUE;
-
 DO $$
 BEGIN
     IF NOT EXISTS (
