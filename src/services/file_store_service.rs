@@ -3,10 +3,7 @@ use crate::{
     domain::errors::auth_error::AuthError,
     integrations::alfresco::cmis_client::{CmisClient, CmisError},
     repositories::{
-        app_user_repository,
-        file_category_repository,
-        file_group_repository,
-        file_store_repository,
+        app_user_repository, file_category_repository, file_group_repository, file_store_repository,
     },
 };
 use reqwest::multipart;
@@ -190,7 +187,7 @@ pub async fn get_file_details(
     app_user_id: i64,
     is_admin: bool,
     file_store_id: i64,
-) -> Result<file_store_repository::FileStoreDetails, FileStoreError> {
+) -> Result<FileDetailsWithAccessToken, FileStoreError> {
     let mut file = file_store_repository::find_details_active_by_id(pool, file_store_id)
         .await
         .map_err(map_auth_err)?
@@ -203,7 +200,21 @@ pub async fn get_file_details(
     let host = config.alfresco_base_url();
     file.file_url = format!("{}{}", host.trim_end_matches('/'), file.file_url);
 
-    Ok(file)
+    let token = app_user_repository::get_cmis_basic_auth_token(pool, app_user_id)
+        .await
+        .map_err(map_auth_err)?
+        .ok_or(FileStoreError::Unauthorized)?;
+
+    Ok(FileDetailsWithAccessToken {
+        file,
+        file_access_token: token,
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct FileDetailsWithAccessToken {
+    pub file: file_store_repository::FileStoreDetails,
+    pub file_access_token: String,
 }
 
 pub async fn delete_file(

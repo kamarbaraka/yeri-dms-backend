@@ -74,6 +74,7 @@ pub struct DetailsResponse {
     pub category: Option<String>,
     pub tags: Option<String>,
     pub url: String,
+    pub file_access_token: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
@@ -392,21 +393,22 @@ pub async fn details(
     .await;
 
     match res {
-        Ok(f) => (
+        Ok(r) => (
             StatusCode::OK,
             Json(DetailsResponse {
-                file_store_id: f.file_store_id,
-                name: f.name,
-                r#type: f.file_type,
-                size: f.file_size,
-                description: f.description,
-                group: f.group,
-                owner: f.owner,
-                category: f.category,
-                tags: f.tags,
-                url: f.file_url,
-                created_at: f.created_at,
-                updated_at: f.updated_at,
+                file_store_id: r.file.file_store_id,
+                name: r.file.name,
+                r#type: r.file.file_type,
+                size: r.file.file_size,
+                description: r.file.description,
+                group: r.file.group,
+                owner: r.file.owner,
+                category: r.file.category,
+                tags: r.file.tags,
+                url: r.file.file_url,
+                file_access_token: r.file_access_token,
+                created_at: r.file.created_at,
+                updated_at: r.file.updated_at,
             }),
         )
             .into_response(),
