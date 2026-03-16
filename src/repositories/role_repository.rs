@@ -24,7 +24,6 @@ pub struct UserRoleDetails {
 
 #[derive(Debug, Clone)]
 pub struct UserRoleState {
-    pub user_role_id: i64,
     pub is_active: bool,
 }
 
@@ -159,7 +158,7 @@ pub async fn find_role_by_id(pool: &PgPool, user_role_id: i64) -> Result<Option<
 
 pub async fn find_role_state_by_id(pool: &PgPool, user_role_id: i64) -> Result<Option<UserRoleState>, AuthError> {
     let row = sqlx::query(
-        r#"SELECT user_role_id, is_active FROM dmsapp.user_role WHERE user_role_id = $1 LIMIT 1"#,
+        r#"SELECT is_active FROM dmsapp.user_role WHERE user_role_id = $1 LIMIT 1"#,
     )
     .bind(user_role_id)
     .fetch_optional(pool)
@@ -169,7 +168,6 @@ pub async fn find_role_state_by_id(pool: &PgPool, user_role_id: i64) -> Result<O
     let Some(r) = row else { return Ok(None); };
 
     Ok(Some(UserRoleState {
-        user_role_id: r.try_get("user_role_id").map_err(|_| AuthError::DatabaseError)?,
         is_active: r.try_get("is_active").map_err(|_| AuthError::DatabaseError)?,
     }))
 }
