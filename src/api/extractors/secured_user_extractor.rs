@@ -2,11 +2,10 @@ use axum::{
     extract::FromRequestParts,
     http::{request::Parts, StatusCode},
 };
-use jwt_simple::prelude::*;
 
 use crate::{
+    api::middleware::jwt_auth_middleware::AuthContext,
     domain::errors::api_error::ErrorResponse,
-    services::jwt_claims::JwtCustomClaims,
     AppState,
 };
 
@@ -30,40 +29,22 @@ impl FromRequestParts<AppState> for SecuredUser {
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        _state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let auth = parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
+        let ctx = parts
+            .extensions
+            .get::<AuthContext>()
+            .cloned()
             .ok_or_else(ErrorResponse::unauthorized)?;
 
-        let token = match auth.strip_prefix("Bearer ") {
-            Some(v) if !v.trim().is_empty() => v.trim(),
-            _ => return Err(ErrorResponse::unauthorized()),
-        };
-
-        let key = HS256Key::from_bytes(state.config.jwt_secret.as_bytes());
-        let claims = key
-            .verify_token::<JwtCustomClaims>(token, None)
-            .map_err(|_| ErrorResponse::unauthorized())?;
-
-        let Some(_exp) = claims.expires_at else {
-            return Err(ErrorResponse::unauthorized());
-        };
-        let Some(_iat) = claims.issued_at else {
-            return Err(ErrorResponse::unauthorized());
-        };
-
-        let custom = claims.custom;
-        if custom.roles.is_empty() {
+        if ctx.roles.is_empty() {
             return Err(ErrorResponse::unauthorized());
         }
 
         Ok(Self {
-            app_user_id: custom.app_user_id,
-            username: custom.username,
-            roles: custom.roles,
+            app_user_id: ctx.authenticated_user_id,
+            username: ctx.username,
+            roles: ctx.roles,
         })
     }
 }

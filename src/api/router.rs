@@ -10,6 +10,7 @@ use tower_http::{
 
 use crate::{
     observability::{handlers, middleware::metrics_middleware},
+    api::middleware::jwt_auth_middleware::{jwt_auth_middleware, jwt_auth_middleware_allow_login},
     api::routes,
     AppState,
 };
@@ -39,12 +40,48 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(handlers::health))
         .route("/ready", get(handlers::ready))
         .route("/metrics", get(handlers::metrics_endpoint))
-        .nest("/auth", routes::auth_routes::router())
-        .nest("/category", routes::category_routes::router())
-        .nest("/file", routes::file_routes::router())
-        .nest("/group", routes::group_routes::router())
-        .nest("/role", routes::role_routes::router())
-        .nest("/user", routes::user_routes::router())
+        .nest(
+            "/auth",
+            routes::auth_routes::router().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                jwt_auth_middleware_allow_login,
+            )),
+        )
+        .nest(
+            "/category",
+            routes::category_routes::router().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                jwt_auth_middleware,
+            )),
+        )
+        .nest(
+            "/file",
+            routes::file_routes::router().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                jwt_auth_middleware,
+            )),
+        )
+        .nest(
+            "/group",
+            routes::group_routes::router().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                jwt_auth_middleware,
+            )),
+        )
+        .nest(
+            "/role",
+            routes::role_routes::router().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                jwt_auth_middleware,
+            )),
+        )
+        .nest(
+            "/user",
+            routes::user_routes::router().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                jwt_auth_middleware,
+            )),
+        )
         .with_state(state)
         .layer(
             ServiceBuilder::new()

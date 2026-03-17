@@ -75,6 +75,28 @@ impl ErrorResponse {
         )
     }
 
+    pub fn expired_token() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(Self {
+                status: "error",
+                code: "EXPIREDTOKEN".to_string(),
+                message: "Token expired".to_string(),
+            }),
+        )
+    }
+
+    pub fn invalid_or_revoked_session() -> (StatusCode, Json<Self>) {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(Self {
+                status: "error",
+                code: "UNAUTHORIZED".to_string(),
+                message: "Invalid or revoked session".to_string(),
+            }),
+        )
+    }
+
     pub fn session_not_found() -> (StatusCode, Json<Self>) {
         (
             StatusCode::UNAUTHORIZED,
