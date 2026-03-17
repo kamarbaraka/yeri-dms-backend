@@ -356,6 +356,7 @@ dependencies = [
  "async-trait",
  "axum",
  "axum-valid",
+ "base64",
  "bytes",
  "casbin",
  "chrono",
