@@ -5,7 +5,8 @@
   },
   "variable": [
     { "key": "base_url", "value": "http://localhost:8080" },
-    { "key": "token", "value": "" }
+    { "key": "token", "value": "" },
+    { "key": "file_store_path", "value": "" }
   ],
   "item": [
     {
@@ -114,6 +115,25 @@
               "query": [
                 { "key": "page", "value": "1" },
                 { "key": "page_size", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Search Users",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/user/search?q=admin&page=1&size=10",
+              "host": ["{{base_url}}"],
+              "path": ["user", "search"],
+              "query": [
+                { "key": "q", "value": "admin" },
+                { "key": "page", "value": "1" },
+                { "key": "size", "value": "10" }
               ]
             }
           }
@@ -240,6 +260,25 @@
           }
         },
         {
+          "name": "Search Categories",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/category/search?q=invoice&page=1&size=10",
+              "host": ["{{base_url}}"],
+              "path": ["category", "search"],
+              "query": [
+                { "key": "q", "value": "invoice" },
+                { "key": "page", "value": "1" },
+                { "key": "size", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
           "name": "Category Details",
           "request": {
             "method": "GET",
@@ -308,6 +347,25 @@
           }
         },
         {
+          "name": "Search Groups",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/group/search?q=shared&page=1&size=10",
+              "host": ["{{base_url}}"],
+              "path": ["group", "search"],
+              "query": [
+                { "key": "q", "value": "shared" },
+                { "key": "page", "value": "1" },
+                { "key": "size", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
           "name": "Group Details",
           "request": {
             "method": "GET",
@@ -335,6 +393,93 @@
               { "key": "Authorization", "value": "Bearer {{token}}" }
             ],
             "url": { "raw": "{{base_url}}/group/1/activate", "host": ["{{base_url}}"], "path": ["group", "1", "activate"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Folders",
+      "item": [
+        {
+          "name": "Create Folder",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Shared\",\n  \"description\": \"Shared documents\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/folder/create", "host": ["{{base_url}}"], "path": ["folder", "create"] }
+          }
+        },
+        {
+          "name": "List Folders",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/folder/all?page=1&page_size=10",
+              "host": ["{{base_url}}"],
+              "path": ["folder", "all"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "page_size", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Search Folders",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/folder/search?q=shared&page=1&size=10",
+              "host": ["{{base_url}}"],
+              "path": ["folder", "search"],
+              "query": [
+                { "key": "q", "value": "shared" },
+                { "key": "page", "value": "1" },
+                { "key": "size", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Folder Details",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": { "raw": "{{base_url}}/folder/1", "host": ["{{base_url}}"], "path": ["folder", "1"] }
+          }
+        },
+        {
+          "name": "Suspend Folder",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": { "raw": "{{base_url}}/folder/1/suspend", "host": ["{{base_url}}"], "path": ["folder", "1", "suspend"] }
+          }
+        },
+        {
+          "name": "Activate Folder",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": { "raw": "{{base_url}}/folder/1/activate", "host": ["{{base_url}}"], "path": ["folder", "1", "activate"] }
           }
         }
       ]
@@ -382,6 +527,25 @@
           }
         },
         {
+          "name": "Search Files",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/file/search?q=example&page=1&size=10",
+              "host": ["{{base_url}}"],
+              "path": ["file", "search"],
+              "query": [
+                { "key": "q", "value": "example" },
+                { "key": "page", "value": "1" },
+                { "key": "size", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
           "name": "File Details",
           "request": {
             "method": "GET",
@@ -389,6 +553,20 @@
               { "key": "Authorization", "value": "Bearer {{token}}" }
             ],
             "url": { "raw": "{{base_url}}/file/1", "host": ["{{base_url}}"], "path": ["file", "1"] }
+          }
+        },
+        {
+          "name": "Download File (by path)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/file-store/{{file_store_path}}",
+              "host": ["{{base_url}}"],
+              "path": ["file-store", "{{file_store_path}}"]
+            }
           }
         },
         {

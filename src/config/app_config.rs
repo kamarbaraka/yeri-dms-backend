@@ -1,5 +1,6 @@
 use std::env;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
@@ -15,7 +16,15 @@ pub struct DatabaseConfig {
 }
 
 #[derive(Debug, Clone)]
-pub struct AlfrescoConfig {
+pub struct DmsConfig {
+    pub root_dir: PathBuf,
+    pub protocol: String,
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct MeilisearchConfig {
     pub protocol: String,
     pub host: String,
     pub port: u16,
@@ -34,10 +43,12 @@ pub struct SslBypassConfig {
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub database: DatabaseConfig,
-    pub alfresco: AlfrescoConfig,
+    pub dms: DmsConfig,
+    pub meilisearch: MeilisearchConfig,
+    pub meilisearch_master_key: String,
+    pub meilisearch_index_interval_minutes: u64,
     pub cors: CorsConfig,
     pub ssl_bypass: SslBypassConfig,
-    pub server_port: u16,
     pub jwt_secret: String,
     pub jwt_expiry_ms: u64,
 }
@@ -61,9 +72,15 @@ impl AppConfig {
             "DB_SEED_DIR",
             "SSL_BYPASS_LIST",
             "ALLOWED_CORS_ORIGINS",
-            "ALFRESCO_PROTOCOL",
-            "ALFRESCO_HOST",
-            "ALFRESCO_PORT",
+            "DMS_ROOT_DIR",
+            "DMS_PROTOCOL",
+            "DMS_HOST",
+            "DMS_PORT",
+            "MEILISEARCH_PROTOCOL",
+            "MEILISEARCH_HOST",
+            "MEILISEARCH_PORT",
+            "MEILISEARCH_MASTER_KEY",
+            "MEILISEARCH_INDEX_INTERVAL_MINUTES",
             "JWT_SECRET",
         ];
 
@@ -100,28 +117,94 @@ impl AppConfig {
         let ssl_bypass_hosts = parse_list_var("SSL_BYPASS_LIST")?;
         let allowed_origins = parse_list_var("ALLOWED_CORS_ORIGINS")?;
 
-        let alfresco_protocol = get_required("ALFRESCO_PROTOCOL")?;
-        let alfresco_host = get_required("ALFRESCO_HOST")?;
-        let alfresco_port_raw = get_required("ALFRESCO_PORT")?;
-        let alfresco_port: u16 = alfresco_port_raw.trim().parse().map_err(|_| {
-            ConfigError::InvalidVar {
-                var: "ALFRESCO_PORT".to_string(),
-                reason: "must be a valid numeric port".to_string(),
-            }
+        let dms_root_dir_raw = get_required("DMS_ROOT_DIR")?;
+        let dms_root_dir = PathBuf::from(dms_root_dir_raw.trim());
+        if !is_valid_directory(&dms_root_dir) {
+            return Err(ConfigError::InvalidVar {
+                var: "DMS_ROOT_DIR".to_string(),
+                reason: "must point to an existing directory".to_string(),
+            });
+        }
+
+        // Fail-fast permissions checks.
+        // We require: readable + writable directory.
+        let md = std::fs::metadata(&dms_root_dir).map_err(|_| ConfigError::InvalidVar {
+            var: "DMS_ROOT_DIR".to_string(),
+            reason: "must be accessible (metadata read failed)".to_string(),
+        })?;
+        if !md.is_dir() {
+            return Err(ConfigError::InvalidVar {
+                var: "DMS_ROOT_DIR".to_string(),
+                reason: "must be a directory".to_string(),
+            });
+        }
+
+        std::fs::read_dir(&dms_root_dir).map_err(|_| ConfigError::InvalidVar {
+            var: "DMS_ROOT_DIR".to_string(),
+            reason: "must be readable (read_dir failed)".to_string(),
         })?;
 
-        let server_port = env::var("SERVER_PORT")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .map(|v| {
-                v.parse::<u16>().map_err(|_| ConfigError::InvalidVar {
-                    var: "SERVER_PORT".to_string(),
-                    reason: "must be a valid numeric port".to_string(),
-                })
-            })
-            .transpose()?
-            .unwrap_or(8080);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let probe_path = dms_root_dir.join(format!(".dms_write_probe_{}", nonce));
+        match std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&probe_path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                if f.write_all(b"probe").is_err() {
+                    let _ = std::fs::remove_file(&probe_path);
+                    return Err(ConfigError::InvalidVar {
+                        var: "DMS_ROOT_DIR".to_string(),
+                        reason: "must be writable (write probe failed)".to_string(),
+                    });
+                }
+                let _ = std::fs::remove_file(&probe_path);
+            }
+            Err(_) => {
+                return Err(ConfigError::InvalidVar {
+                    var: "DMS_ROOT_DIR".to_string(),
+                    reason: "must be writable (create probe failed)".to_string(),
+                });
+            }
+        }
+
+        let dms_protocol = get_required("DMS_PROTOCOL")?;
+        let dms_host = get_required("DMS_HOST")?;
+        let dms_port_raw = get_required("DMS_PORT")?;
+        let dms_port: u16 = dms_port_raw.trim().parse().map_err(|_| ConfigError::InvalidVar {
+            var: "DMS_PORT".to_string(),
+            reason: "must be a valid numeric port".to_string(),
+        })?;
+
+        let meili_protocol = get_required("MEILISEARCH_PROTOCOL")?;
+        let meili_host = get_required("MEILISEARCH_HOST")?;
+        let meili_port_raw = get_required("MEILISEARCH_PORT")?;
+        let meili_port: u16 = meili_port_raw.trim().parse().map_err(|_| ConfigError::InvalidVar {
+            var: "MEILISEARCH_PORT".to_string(),
+            reason: "must be a valid numeric port".to_string(),
+        })?;
+
+        let meilisearch_master_key = get_required("MEILISEARCH_MASTER_KEY")?;
+
+        let meili_index_interval_raw = get_required("MEILISEARCH_INDEX_INTERVAL_MINUTES")?;
+        let meilisearch_index_interval_minutes: u64 = meili_index_interval_raw
+            .trim()
+            .parse()
+            .map_err(|_| ConfigError::InvalidVar {
+                var: "MEILISEARCH_INDEX_INTERVAL_MINUTES".to_string(),
+                reason: "must be a positive integer (> 0)".to_string(),
+            })?;
+        if meilisearch_index_interval_minutes == 0 {
+            return Err(ConfigError::InvalidVar {
+                var: "MEILISEARCH_INDEX_INTERVAL_MINUTES".to_string(),
+                reason: "must be a positive integer (> 0)".to_string(),
+            });
+        }
 
         let jwt_secret = get_required("JWT_SECRET")?;
         let jwt_expiry_ms = match env::var("JWT_EXPIRY_MS") {
@@ -168,27 +251,43 @@ impl AppConfig {
                 schema: "dmsapp".to_string(),
                 seed_enabled,
             },
-            alfresco: AlfrescoConfig {
-                protocol: alfresco_protocol,
-                host: alfresco_host,
-                port: alfresco_port,
+            dms: DmsConfig {
+                root_dir: dms_root_dir,
+                protocol: dms_protocol,
+                host: dms_host,
+                port: dms_port,
             },
+            meilisearch: MeilisearchConfig {
+                protocol: meili_protocol,
+                host: meili_host,
+                port: meili_port,
+            },
+            meilisearch_master_key,
+            meilisearch_index_interval_minutes,
             cors: CorsConfig { allowed_origins },
             ssl_bypass: SslBypassConfig {
                 hosts: ssl_bypass_hosts,
             },
-            server_port,
             jwt_secret,
             jwt_expiry_ms,
         })
     }
 
-    pub fn alfresco_base_url(&self) -> String {
+    pub fn dms_base_url(&self) -> String {
         format!(
             "{}://{}:{}",
-            self.alfresco.protocol.trim(),
-            self.alfresco.host.trim(),
-            self.alfresco.port
+            self.dms.protocol.trim(),
+            self.dms.host.trim(),
+            self.dms.port
+        )
+    }
+
+    pub fn meilisearch_base_url(&self) -> String {
+        format!(
+            "{}://{}:{}",
+            self.meilisearch.protocol.trim(),
+            self.meilisearch.host.trim(),
+            self.meilisearch.port
         )
     }
 

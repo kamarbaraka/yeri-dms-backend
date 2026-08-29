@@ -62,8 +62,22 @@ pub fn build_router(state: AppState) -> Router {
             )),
         )
         .nest(
+            "/file-store",
+            routes::file_store_routes::router().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                jwt_auth_middleware,
+            )),
+        )
+        .nest(
+            "/folder",
+            routes::folder_routes::router().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                jwt_auth_middleware,
+            )),
+        )
+        .nest(
             "/group",
-            routes::group_routes::router().route_layer(axum::middleware::from_fn_with_state(
+            routes::folder_routes::router().route_layer(axum::middleware::from_fn_with_state(
                 state.clone(),
                 jwt_auth_middleware,
             )),

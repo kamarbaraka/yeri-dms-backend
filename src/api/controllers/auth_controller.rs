@@ -1,4 +1,5 @@
 use std::net::{IpAddr, SocketAddr};
+use std::time::Instant;
 
 use axum::{
     extract::{ConnectInfo, FromRequest, Request, State},
@@ -115,17 +116,42 @@ pub async fn login(
     headers: HeaderMap,
     payload: ValidatedJson<LoginRequest>,
 ) -> impl IntoResponse {
+    let start = Instant::now();
     let payload = payload.0;
     let username = payload.username;
+
     let user_agent = headers
         .get(axum::http::header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+        .unwrap_or("unknown")
         .to_string();
 
-    let ip_address: Option<IpAddr> = Some(addr.ip());
+    let ip_address: Option<IpAddr> = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+        .and_then(|v| v.parse::<IpAddr>().ok())
+        .or_else(|| {
+            headers
+                .get("x-real-ip")
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.trim())
+                .filter(|v| !v.is_empty())
+                .and_then(|v| v.parse::<IpAddr>().ok())
+        })
+        .or_else(|| Some(addr.ip()));
 
-    tracing::info!(event = "login_attempt", username = %username, "Login attempt");
+    tracing::info!(
+        event = "login_attempt",
+        username = %username,
+        ip_address = %ip_address.map(|i| i.to_string()).unwrap_or_else(|| "unknown".to_string()),
+        user_agent = %user_agent,
+        "Login attempt"
+    );
 
     let result = auth_service::login(
         &state.config,
@@ -139,7 +165,14 @@ pub async fn login(
 
     match result {
         Ok(r) => {
-            tracing::info!(event = "login_success", username = %username, user_id = r.app_user_id, "Login success");
+            let elapsed_ms = start.elapsed().as_millis();
+            tracing::info!(
+                event = "login_success",
+                username = %username,
+                user_id = r.app_user_id,
+                latency_ms = elapsed_ms,
+                "Login success"
+            );
             (
                 StatusCode::OK,
                 Json(LoginResponse {
@@ -151,7 +184,14 @@ pub async fn login(
         }
         Err(e) => {
             let (status, body) = map_auth_error(e);
-            tracing::warn!(event = "login_failure", username = %username, status = status.as_u16(), "Login failure");
+            let elapsed_ms = start.elapsed().as_millis();
+            tracing::warn!(
+                event = "login_failure",
+                username = %username,
+                status = status.as_u16(),
+                latency_ms = elapsed_ms,
+                "Login failure"
+            );
             (status, body).into_response()
         }
     }

@@ -2,11 +2,10 @@ use axum::{
     extract::{Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
+    response::Response,
     Json,
 };
-use futures_util::TryStreamExt;
-use http_body::Frame;
-use http_body_util::StreamBody;
+use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
@@ -15,6 +14,7 @@ use crate::{
     api::extractors::secured_user_extractor::SecuredUser,
     domain::errors::api_error::ErrorResponse,
     services::file_store_service,
+    services::meilisearch_indexer,
     AppState,
 };
 
@@ -22,6 +22,124 @@ use crate::{
 pub struct ListQuery {
     pub page: Option<i64>,
     pub page_size: Option<i64>,
+}
+
+pub async fn download(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(path): Path<String>,
+) -> Response {
+    let rel = path.trim_start_matches('/');
+    if rel.is_empty() || rel.contains("..") {
+        return ErrorResponse::validation("Invalid path").into_response();
+    }
+
+    if rel.contains('\\') {
+        return ErrorResponse::validation("Invalid path").into_response();
+    }
+
+    let full_path: PathBuf = state.config.dms.root_dir.join(rel);
+    let root = match tokio::fs::canonicalize(&state.config.dms.root_dir).await {
+        Ok(p) => p,
+        Err(_) => return ErrorResponse::system().into_response(),
+    };
+    let canon = match tokio::fs::canonicalize(&full_path).await {
+        Ok(p) => p,
+        Err(_) => return ErrorResponse::validation("File not found").into_response(),
+    };
+
+    if !canon.starts_with(&root) {
+        return ErrorResponse::validation("Invalid path").into_response();
+    }
+
+    let md = match tokio::fs::metadata(&canon).await {
+        Ok(m) => m,
+        Err(_) => return ErrorResponse::validation("File not found").into_response(),
+    };
+
+    if !md.is_file() {
+        return ErrorResponse::validation("File not found").into_response();
+    }
+
+    let size = md.len();
+    let range = headers
+        .get(axum::http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    let mut file = match tokio::fs::File::open(&canon).await {
+        Ok(f) => f,
+        Err(_) => return ErrorResponse::validation("File not found").into_response(),
+    };
+
+    let (status, start, end) = match range.as_deref() {
+        Some(r) if r.starts_with("bytes=") => {
+            let r = &r[6..];
+            let parts: Vec<&str> = r.split('-').collect();
+            if parts.len() != 2 {
+                return ErrorResponse::validation("Invalid Range").into_response();
+            }
+
+            let start_opt = if parts[0].trim().is_empty() {
+                None
+            } else {
+                parts[0].trim().parse::<u64>().ok()
+            };
+            let end_opt = if parts[1].trim().is_empty() {
+                None
+            } else {
+                parts[1].trim().parse::<u64>().ok()
+            };
+
+            let (start, end) = match (start_opt, end_opt) {
+                (Some(s), Some(e)) if s <= e && e < size => (s, e),
+                (Some(s), None) if s < size => (s, size.saturating_sub(1)),
+                (None, Some(suffix)) if suffix > 0 => {
+                    let suffix = suffix.min(size);
+                    (size - suffix, size.saturating_sub(1))
+                }
+                _ => {
+                    return ErrorResponse::validation("Invalid Range").into_response();
+                }
+            };
+
+            (StatusCode::PARTIAL_CONTENT, start, end)
+        }
+        _ => (StatusCode::OK, 0, size.saturating_sub(1)),
+    };
+
+    let len = end.saturating_sub(start).saturating_add(1);
+
+    if start > 0 {
+        if tokio::io::AsyncSeekExt::seek(&mut file, std::io::SeekFrom::Start(start))
+            .await
+            .is_err()
+        {
+            return ErrorResponse::system().into_response();
+        }
+    }
+
+    let limited = tokio::io::AsyncReadExt::take(file, len);
+    let stream = ReaderStream::new(limited);
+    let body = axum::body::Body::from_stream(stream);
+
+    let mut resp = Response::new(body);
+    *resp.status_mut() = status;
+    let headers_mut = resp.headers_mut();
+    headers_mut.insert(axum::http::header::ACCEPT_RANGES, axum::http::HeaderValue::from_static("bytes"));
+    headers_mut.insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/octet-stream"));
+    headers_mut.insert(
+        axum::http::header::CONTENT_LENGTH,
+        axum::http::HeaderValue::from_str(&len.to_string()).unwrap(),
+    );
+    if status == StatusCode::PARTIAL_CONTENT {
+        let cr = format!("bytes {}-{}/{}", start, end, size);
+        if let Ok(v) = axum::http::HeaderValue::from_str(&cr) {
+            headers_mut.insert(axum::http::header::CONTENT_RANGE, v);
+        }
+    }
+
+    resp
 }
 
 #[derive(Debug, Serialize)]
@@ -74,7 +192,6 @@ pub struct DetailsResponse {
     pub category: Option<String>,
     pub tags: Option<String>,
     pub url: String,
-    pub file_access_token: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
@@ -106,7 +223,6 @@ pub async fn upload(
     let mut tags: Option<String> = None;
     let mut file_group_id: Option<i64> = None;
     let mut file_category_id: Option<i64> = None;
-    let mut file_part: Option<reqwest::multipart::Part> = None;
     let mut temp_file_path: Option<std::path::PathBuf> = None;
 
     loop {
@@ -201,23 +317,7 @@ pub async fn upload(
                     return ErrorResponse::system().into_response();
                 }
 
-                let file = match tokio::fs::File::open(&path).await {
-                    Ok(f) => f,
-                    Err(_) => return ErrorResponse::system().into_response(),
-                };
-
-                let stream = ReaderStream::new(file)
-                    .map_ok(Frame::data)
-                    .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) });
-
-                let body = reqwest::Body::wrap(StreamBody::new(stream));
-
-                file_part = Some(
-                    reqwest::multipart::Part::stream(body)
-                        .file_name(filename)
-                        .mime_str("application/octet-stream")
-                        .unwrap(),
-                );
+                let _ = filename;
                 temp_file_path = Some(path);
             }
             _ => {}
@@ -230,7 +330,7 @@ pub async fn upload(
     let Some(file_group_id) = file_group_id else {
         return ErrorResponse::validation("Invalid request payload").into_response();
     };
-    let Some(file_part) = file_part else {
+    let Some(temp_file_path) = temp_file_path else {
         return ErrorResponse::validation("Invalid request payload").into_response();
     };
 
@@ -239,7 +339,6 @@ pub async fn upload(
     let res = file_store_service::upload_file(
         &state.config,
         &state.db_pool,
-        state.alfresco_http_client.clone(),
         user.app_user_id,
         is_admin,
         file_name.trim(),
@@ -247,23 +346,70 @@ pub async fn upload(
         tags.as_deref(),
         file_group_id,
         file_category_id,
-        file_part,
+        &temp_file_path,
     )
     .await;
 
-    if let Some(p) = temp_file_path {
-        let _ = tokio::fs::remove_file(p).await;
-    }
+    let _ = tokio::fs::remove_file(temp_file_path).await;
 
     match res {
-        Ok(()) => (
-            StatusCode::CREATED,
-            Json(SimpleSuccessResponse {
-                status: "success",
-                message: "File uploaded successfully",
-            }),
-        )
-            .into_response(),
+        Ok(file_store_id) => {
+            let details = file_store_service::get_file_details(
+                &state.config,
+                &state.db_pool,
+                user.app_user_id,
+                is_admin,
+                file_store_id,
+            )
+            .await;
+
+            if let Err(e) = meilisearch_indexer::upsert_file_by_id(&state.db_pool, &state.meilisearch, file_store_id).await {
+                tracing::error!(
+                    event = "meilisearch_file_upsert_failed",
+                    file_store_id,
+                    error = %e,
+                    "Meilisearch file upsert failed"
+                );
+            }
+
+            match details {
+                Ok(r) => {
+                    let base = format!("{}/file-store", state.config.dms_base_url().trim_end_matches('/'));
+                    let url = if r.file_url.trim().is_empty() {
+                        r.file_url
+                    } else {
+                        format!(
+                            "{}/{}",
+                            base.trim_end_matches('/'),
+                            r.file_url.trim_start_matches('/')
+                        )
+                    };
+
+                    (
+                        StatusCode::CREATED,
+                        Json(DetailsResponse {
+                            file_store_id: r.file_store_id,
+                            name: r.name,
+                            r#type: r.file_type,
+                            size: r.file_size,
+                            description: r.description,
+                            group: r.group,
+                            owner: r.owner,
+                            category: r.category,
+                            tags: r.tags,
+                            url,
+                            created_at: r.created_at,
+                            updated_at: r.updated_at,
+                        }),
+                    )
+                        .into_response()
+                }
+                Err(e) => {
+                    let (status, body) = map_error(e);
+                    (status, body).into_response()
+                }
+            }
+        }
         Err(e) => {
             let error_dbg = format!("{e:?}");
             let (status, body) = map_error(e);
@@ -393,25 +539,37 @@ pub async fn details(
     .await;
 
     match res {
-        Ok(r) => (
+        Ok(r) => {
+            let base = format!("{}/file-store", state.config.dms_base_url().trim_end_matches('/'));
+            let url = if r.file_url.trim().is_empty() {
+                r.file_url
+            } else {
+                format!(
+                    "{}/{}",
+                    base.trim_end_matches('/'),
+                    r.file_url.trim_start_matches('/')
+                )
+            };
+
+            (
             StatusCode::OK,
             Json(DetailsResponse {
-                file_store_id: r.file.file_store_id,
-                name: r.file.name,
-                r#type: r.file.file_type,
-                size: r.file.file_size,
-                description: r.file.description,
-                group: r.file.group,
-                owner: r.file.owner,
-                category: r.file.category,
-                tags: r.file.tags,
-                url: r.file.file_url,
-                file_access_token: r.file_access_token,
-                created_at: r.file.created_at,
-                updated_at: r.file.updated_at,
+                file_store_id: r.file_store_id,
+                name: r.name,
+                r#type: r.file_type,
+                size: r.file_size,
+                description: r.description,
+                group: r.group,
+                owner: r.owner,
+                category: r.category,
+                tags: r.tags,
+                url,
+                created_at: r.created_at,
+                updated_at: r.updated_at,
             }),
         )
-            .into_response(),
+            .into_response()
+        }
         Err(e) => {
             let (status, body) = map_error(e);
             tracing::warn!(
@@ -484,7 +642,9 @@ fn map_error(err: file_store_service::FileStoreError) -> (StatusCode, Json<Error
         file_store_service::FileStoreError::InvalidState => {
             ErrorResponse::validation("Invalid file state")
         }
-        file_store_service::FileStoreError::Unauthorized => ErrorResponse::unauthorized(),
+        file_store_service::FileStoreError::InvalidFileName => {
+            ErrorResponse::validation("Invalid file name")
+        }
         file_store_service::FileStoreError::System => ErrorResponse::system(),
     }
 }

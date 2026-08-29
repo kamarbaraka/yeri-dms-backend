@@ -398,7 +398,6 @@ fn map_error(err: user_service::UserError) -> (StatusCode, Json<ErrorResponse>) 
     match err {
         user_service::UserError::Forbidden => ErrorResponse::forbidden(),
         user_service::UserError::NotFound => ErrorResponse::not_found("User not found"),
-        user_service::UserError::Unauthorized => ErrorResponse::unauthorized(),
         user_service::UserError::Validation(m) => ErrorResponse::validation(m),
         user_service::UserError::System => ErrorResponse::system(),
     }

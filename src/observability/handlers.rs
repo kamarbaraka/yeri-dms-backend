@@ -23,21 +23,7 @@ pub async fn ready(State(state): State<AppState>) -> Response {
         .await
         .is_ok();
 
-    let bypass_ssl = state
-        .config
-        .should_bypass_ssl_for_host(&state.config.alfresco.host);
-
-    let alfresco_result = state
-        .alfresco
-        .discovery_check(bypass_ssl)
-        .await;
-
-    let alfresco_ok = alfresco_result.is_ok();
-    if let Ok((_status, latency)) = alfresco_result {
-        metrics::observe_alfresco_latency("discovery", latency);
-    }
-
-    if db_ok && alfresco_ok {
+    if db_ok {
         (StatusCode::OK, Json(json!({"status": "READY"}))).into_response()
     } else {
         (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"status": "NOT_READY"}))).into_response()

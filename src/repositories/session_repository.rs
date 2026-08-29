@@ -16,6 +16,7 @@ pub struct SessionState {
 pub struct ActiveSession {
     pub user_session_id: i64,
     pub app_user_id: i64,
+    pub expires_at: DateTime<Utc>,
 }
 
 pub async fn create_session_returning_id<'e, E>(
@@ -146,11 +147,12 @@ pub async fn find_active_session_by_token(
 ) -> Result<Option<ActiveSession>, AuthError> {
     let row = sqlx::query(
         r#"
-        SELECT user_session_id, app_user_id
+        SELECT user_session_id, app_user_id, expires_at
         FROM dmsapp.user_session
         WHERE auth_token = $1
           AND is_revoked = FALSE
           AND expires_at > CURRENT_TIMESTAMP
+        ORDER BY created_at DESC
         LIMIT 1
         "#,
     )
@@ -159,10 +161,13 @@ pub async fn find_active_session_by_token(
     .await
     .map_err(|_| AuthError::DatabaseError)?;
 
-    let Some(r) = row else { return Ok(None); };
+    let Some(r) = row else {
+        return Ok(None);
+    };
 
     Ok(Some(ActiveSession {
         user_session_id: r.try_get("user_session_id").map_err(|_| AuthError::DatabaseError)?,
         app_user_id: r.try_get("app_user_id").map_err(|_| AuthError::DatabaseError)?,
+        expires_at: r.try_get("expires_at").map_err(|_| AuthError::DatabaseError)?,
     }))
 }

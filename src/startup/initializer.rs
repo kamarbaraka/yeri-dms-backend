@@ -5,8 +5,6 @@ use sqlx::PgPool;
 use crate::{
     config::app_config::AppConfig,
     infrastructure::database,
-    integrations::alfresco::client::AlfrescoClient,
-    observability::metrics,
     startup::{
         seed::{seed_database, DbSeedConnectionParams},
         startup_error::StartupError,
@@ -16,7 +14,6 @@ use crate::{
 pub struct InitializedApp {
     pub config: AppConfig,
     pub db_pool: PgPool,
-    pub alfresco: AlfrescoClient,
 }
 
 pub async fn initialize() -> Result<InitializedApp, StartupError> {
@@ -32,17 +29,6 @@ pub async fn initialize() -> Result<InitializedApp, StartupError> {
     .await?;
     database::verify_connectivity(&db_pool).await?;
     database::ensure_schema(&db_pool, &config.database.schema).await?;
-
-    tracing::info!(stage = "alfresco_connectivity_check", "Verifying Alfresco connectivity");
-    let alfresco = AlfrescoClient::new(&config, Duration::from_secs(5))?;
-
-    let bypass_ssl = config.should_bypass_ssl_for_host(&config.alfresco.host);
-    let (status, latency) = alfresco
-        .discovery_check(bypass_ssl)
-        .await
-        .map_err(|e| StartupError::Alfresco(e.to_string()))?;
-    metrics::observe_alfresco_latency("discovery", latency);
-    tracing::info!(alfresco_status = status, stage = "alfresco_connectivity_check", "Alfresco reachable");
 
     if config.database.seed_enabled {
         tracing::info!(stage = "database_seeding", "Starting database seed");
@@ -62,6 +48,5 @@ pub async fn initialize() -> Result<InitializedApp, StartupError> {
     Ok(InitializedApp {
         config,
         db_pool,
-        alfresco,
     })
 }

@@ -2,10 +2,8 @@ use base64::{engine::general_purpose, Engine as _};
 use sqlx::PgPool;
 
 use crate::{
-    config::app_config::AppConfig,
     domain::errors::auth_error::AuthError,
-    integrations::alfresco::client::{AlfrescoApiError, CreatePersonPayload},
-    repositories::{app_user_repository, role_repository, user_repository},
+    repositories::{role_repository, user_repository},
     AppState,
 };
 
@@ -19,9 +17,6 @@ pub enum UserError {
 
     #[error("not_found")]
     NotFound,
-
-    #[error("unauthorized")]
-    Unauthorized,
 
     #[error("system")]
     System,
@@ -87,46 +82,10 @@ pub async fn create_user(
         return Err(UserError::Validation("One or more roles do not exist".to_string()));
     }
 
-    let admin_cmis_token = app_user_repository::get_cmis_basic_auth_token(&state.db_pool, authenticated_user_id)
-        .await
-        .map_err(map_auth_err)?
-        .ok_or(UserError::Unauthorized)?;
-
-    let auth_header_value = if admin_cmis_token
-        .trim_start()
-        .to_ascii_lowercase()
-        .starts_with("basic ")
-    {
-        admin_cmis_token
-    } else {
-        format!("Basic {}", admin_cmis_token)
-    };
-
-    let bypass_ssl = state
-        .config
-        .should_bypass_ssl_for_host(&state.config.alfresco.host);
-
-    let person_id = state
-        .alfresco
-        .create_person(
-            bypass_ssl,
-            &auth_header_value,
-            CreatePersonPayload {
-                id: input.username.clone(),
-                first_name: input.first_name.clone(),
-                last_name: input.last_name.clone(),
-                description: input.description.clone(),
-                email: input.email.clone(),
-                enabled: true,
-                email_notifications_enabled: true,
-                password: input.password.clone(),
-            },
-        )
-        .await
-        .map_err(map_alfresco_err)?;
-
     let encoded = general_purpose::STANDARD.encode(format!("{}:{}", input.username, input.password));
     let new_user_basic = format!("Basic {}", encoded);
+
+    let external_id = uuid::Uuid::new_v4().to_string();
 
     let mut tx = state
         .db_pool
@@ -142,7 +101,7 @@ pub async fn create_user(
         &input.email,
         input.description.as_deref(),
         &input.password,
-        &person_id,
+        &external_id,
         &new_user_basic,
         authenticated_user_id,
     )
@@ -269,19 +228,4 @@ fn map_auth_err(e: AuthError) -> UserError {
         AuthError::DatabaseError => UserError::System,
         _ => UserError::System,
     }
-}
-
-fn map_alfresco_err(e: AlfrescoApiError) -> UserError {
-    match e {
-        AlfrescoApiError::Unauthorized => UserError::Unauthorized,
-        AlfrescoApiError::Conflict => UserError::Validation("Alfresco user already exists".to_string()),
-        AlfrescoApiError::UnexpectedStatus(_) => UserError::System,
-        AlfrescoApiError::Http => UserError::System,
-        AlfrescoApiError::InvalidResponse => UserError::System,
-    }
-}
-
-#[allow(dead_code)]
-fn _config<'a>(state: &'a AppState) -> &'a AppConfig {
-    &state.config
 }

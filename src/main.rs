@@ -16,15 +16,16 @@ mod services;
 mod startup;
 
 use config::app_config::AppConfig;
-use integrations::alfresco::client::AlfrescoClient;
-use infrastructure::http::reqwest_client::build_http_client;
+use meilisearch_sdk::client::Client as MeilisearchClient;
+use moka::future::Cache;
+use services::meilisearch_indexer;
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: AppConfig,
     pub db_pool: PgPool,
-    pub alfresco: AlfrescoClient,
-    pub alfresco_http_client: reqwest::Client,
+    pub meilisearch: MeilisearchClient,
+    pub session_cache: Cache<String, crate::repositories::session_repository::ActiveSession>,
 }
 
 #[tokio::main]
@@ -38,22 +39,41 @@ async fn main() {
         .init();
 
     let initialized = match startup::initializer::initialize().await {
-        Ok(v) => v,
+        Ok(a) => a,
         Err(e) => {
             tracing::error!(error = %e, "Startup initialization failed");
             std::process::exit(1);
         }
     };
 
+    let meilisearch_master_key = initialized.config.meilisearch_master_key.trim().to_string();
+
+    let meilisearch_base_url = initialized.config.meilisearch_base_url();
+
     let state = AppState {
         config: initialized.config,
         db_pool: initialized.db_pool,
-        alfresco: initialized.alfresco,
-        alfresco_http_client: build_http_client(std::time::Duration::from_secs(30), false)
-            .expect("http client"),
+        meilisearch: MeilisearchClient::new(
+            meilisearch_base_url,
+            Some(meilisearch_master_key),
+        )
+        .expect("meilisearch client"),
+        session_cache: Cache::builder().max_capacity(200_000).build(),
     };
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], state.config.server_port));
+    if let Err(e) = meilisearch_indexer::full_reindex_all(&state.db_pool, &state.meilisearch).await {
+        tracing::error!(error = %e, "Meilisearch startup indexing failed");
+        std::process::exit(1);
+    }
+
+    let index_interval_minutes = state.config.meilisearch_index_interval_minutes;
+    let pool = state.db_pool.clone();
+    let meili = state.meilisearch.clone();
+    tokio::spawn(async move {
+        meilisearch_indexer::run_scheduler(pool, meili, index_interval_minutes).await;
+    });
+
+    let addr = SocketAddr::from(([0, 0, 0, 0], state.config.dms.port));
 
     let app: Router = api::router::build_router(state);
     tracing::info!(listen_addr = %addr, "Starting REST server");

@@ -73,6 +73,12 @@ CREATE TABLE IF NOT EXISTS dmsapp.file_group (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_file_group_name ON dmsapp.file_group (name);
+-- Refactor
+ALTER TABLE IF EXISTS dmsapp.file_group ALTER COLUMN cmis_object_id DROP NOT NULL ;
+ALTER TABLE IF EXISTS dmsapp.file_group ALTER COLUMN cmis_object_id DROP DEFAULT ;
+ALTER TABLE IF EXISTS dmsapp.file_group ALTER COLUMN cmis_object_id TYPE UUID USING cmis_object_id::UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_file_group_cmis_object_id ON  dmsapp.file_group(cmis_object_id);
+ALTER TABLE IF EXISTS dmsapp.file_group ALTER COLUMN cmis_object_id SET DEFAULT gen_random_uuid();
 
 -- File categories
 CREATE TABLE IF NOT EXISTS dmsapp.file_category (
@@ -113,6 +119,10 @@ CREATE TABLE IF NOT EXISTS dmsapp.file_store (
     PRIMARY KEY (file_store_id, created_at)
 ) PARTITION BY RANGE (created_at);
 
+ALTER TABLE IF EXISTS dmsapp.file_store ALTER COLUMN cmis_object_id DROP NOT NULL ;
+ALTER TABLE IF EXISTS dmsapp.file_store ALTER COLUMN cmis_object_id DROP DEFAULT ;
+ALTER TABLE IF EXISTS dmsapp.file_store ALTER COLUMN cmis_object_id TYPE UUID USING cmis_object_id::UUID ;
+ALTER TABLE IF EXISTS dmsapp.file_store ALTER COLUMN cmis_object_id SET DEFAULT gen_random_uuid();
 CREATE INDEX IF NOT EXISTS idx_file_store_file_store_id ON dmsapp.file_store(file_store_id);
 CREATE INDEX IF NOT EXISTS idx_file_store_created_at ON dmsapp.file_store(created_at DESC);
 
@@ -133,6 +143,12 @@ BEGIN
     END IF;
 END $$;
 
+-- ReFactor
+ALTER TABLE IF EXISTS dmsapp.file_store ALTER COLUMN cmis_object_id DROP NOT NULL ;
+ALTER TABLE IF EXISTS dmsapp.file_store ALTER COLUMN cmis_object_id TYPE UUID USING cmis_object_id::UUID;
+ALTER TABLE IF EXISTS dmsapp.file_store ALTER COLUMN cmis_object_id SET DEFAULT gen_random_uuid();
+ALTER TABLE IF EXISTS dmsapp.file_store ALTER COLUMN  cmis_store DROP NOT NULL ;
+ALTER TABLE IF EXISTS dmsapp.file_store ALTER COLUMN file_url DROP NOT NULL ;
 
 -- User sessions (indexed and partitioned)
 CREATE TABLE IF NOT EXISTS dmsapp.user_session (
@@ -149,6 +165,7 @@ CREATE TABLE IF NOT EXISTS dmsapp.user_session (
     PRIMARY KEY (user_session_id, created_at)
 ) PARTITION BY RANGE (created_at);
 
+CREATE INDEX IF NOT EXISTS idx_user_session_auth_token ON dmsapp.user_session(auth_token);
 CREATE INDEX IF NOT EXISTS idx_user_session_user_session_id ON dmsapp.user_session(user_session_id);
 CREATE INDEX IF NOT EXISTS idx_user_session_created_at ON dmsapp.user_session(created_at);
 
@@ -249,3 +266,5 @@ BEGIN
         VALUES (v_admin_id, v_user_role_id, v_admin_id, v_admin_id);
     END IF;
 END $$;
+
+

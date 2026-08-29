@@ -8,9 +8,6 @@ pub enum StartupError {
     #[error("Database connection failed: {0}")]
     Database(String),
 
-    #[error("Alfresco service unreachable at {0}")]
-    Alfresco(String),
-
     #[error("Database seed failed in file: {0}")]
     Seed(String),
 

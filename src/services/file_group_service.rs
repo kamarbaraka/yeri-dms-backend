@@ -1,18 +1,15 @@
 use crate::{
     config::app_config::AppConfig,
     domain::errors::auth_error::AuthError,
-    integrations::alfresco::cmis_client::{CmisClient, CmisError},
-    repositories::{app_user_repository, file_group_repository},
+    repositories::file_group_repository,
 };
 use sqlx::PgPool;
+use tokio::fs;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FileGroupError {
     #[error("file_group_exists")]
     FileGroupExists,
-
-    #[error("unauthorized")]
-    Unauthorized,
 
     #[error("forbidden")]
     Forbidden,
@@ -44,37 +41,83 @@ pub struct ListResult<T> {
 pub async fn create_file_group(
     config: &AppConfig,
     pool: &PgPool,
-    http: reqwest::Client,
     app_user_id: i64,
     name: &str,
     description: Option<&str>,
 ) -> Result<(), FileGroupError> {
-    let cmis_token = app_user_repository::get_cmis_basic_auth_token(pool, app_user_id)
-        .await
-        .map_err(map_auth_err)?
-        .ok_or(FileGroupError::Unauthorized)?;
+    let object_uuid = uuid::Uuid::new_v4();
+    let object_id = object_uuid.to_string();
+    let rel_path = format!("/folders/{}", object_id);
+    let folder_path = config
+        .dms
+        .root_dir
+        .join("folders")
+        .join(&object_id);
 
-    let cmis = CmisClient::new(http, config);
-
-    let folder = cmis
-        .create_shared_folder(&cmis_token, name)
-        .await
-        .map_err(map_cmis_err)?;
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::error!(
+                event = "file_group_create_tx_begin_failed",
+                app_user_id,
+                error = %e,
+                "Failed to begin transaction"
+            );
+            return Err(FileGroupError::System);
+        }
+    };
 
     let inserted = file_group_repository::insert(
-        pool,
+        &mut *tx,
         app_user_id,
         name,
         description,
-        &folder.object_id,
-        &folder.path,
-        &folder.name,
+        object_uuid,
+        &rel_path,
+        name,
     )
     .await
     .map_err(map_auth_err)?;
 
     if inserted.is_none() {
+        tx.rollback().await.map_err(|_| FileGroupError::System)?;
         return Err(FileGroupError::FileGroupExists);
+    }
+
+    let parent = folder_path.parent().ok_or(FileGroupError::System)?;
+    if let Err(e) = fs::create_dir_all(parent).await {
+        tracing::error!(
+            event = "file_group_create_parent_dir_failed",
+            app_user_id,
+            path = %parent.display(),
+            error = %e,
+            "Failed to create parent folder"
+        );
+        let _ = tx.rollback().await;
+        return Err(FileGroupError::System);
+    }
+
+    if let Err(e) = fs::create_dir(&folder_path).await {
+        tracing::error!(
+            event = "file_group_create_dir_failed",
+            app_user_id,
+            path = %folder_path.display(),
+            error = %e,
+            "Failed to create folder"
+        );
+        let _ = tx.rollback().await;
+        return Err(FileGroupError::System);
+    }
+
+    if let Err(e) = tx.commit().await {
+        tracing::error!(
+            event = "file_group_create_tx_commit_failed",
+            app_user_id,
+            error = %e,
+            "Failed to commit transaction"
+        );
+        let _ = fs::remove_dir_all(&folder_path).await;
+        return Err(FileGroupError::System);
     }
 
     Ok(())
@@ -206,15 +249,5 @@ fn map_auth_err(e: AuthError) -> FileGroupError {
     match e {
         AuthError::DatabaseError => FileGroupError::System,
         _ => FileGroupError::System,
-    }
-}
-
-fn map_cmis_err(e: CmisError) -> FileGroupError {
-    match e {
-        CmisError::Unauthorized => FileGroupError::Unauthorized,
-        CmisError::Conflict => FileGroupError::FileGroupExists,
-        CmisError::UnexpectedStatus(_) => FileGroupError::System,
-        CmisError::Http => FileGroupError::System,
-        CmisError::InvalidResponse => FileGroupError::System,
     }
 }

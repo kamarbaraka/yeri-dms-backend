@@ -1,1 +1,1 @@
-pub mod alfresco;
+// Alfresco integration removed (filesystem-native DMS).

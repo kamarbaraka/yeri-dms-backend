@@ -9,6 +9,7 @@ use axum::{
 };
 use chrono::{TimeZone, Utc};
 use jwt_simple::prelude::*;
+use sha2::{Digest, Sha256};
 
 use crate::{
     domain::errors::api_error::ErrorResponse,
@@ -81,9 +82,36 @@ pub async fn jwt_auth_middleware(
         return to_response(ErrorResponse::invalid_token());
     }
 
-    let session = match session_repository::find_active_session_by_token(&state.db_pool, &token).await {
-        Ok(s) => s,
-        Err(_) => return to_response(ErrorResponse::system()),
+    let session = match state.session_cache.get(&token).await {
+        Some(s) => {
+            if s.expires_at <= Utc::now() {
+                state.session_cache.invalidate(&token).await;
+                None
+            } else {
+                Some(s)
+            }
+        }
+        None => {
+            let mut hasher = Sha256::new();
+            hasher.update(token.as_bytes());
+            let token_hash = format!("{:x}", hasher.finalize());
+
+            let s = match session_repository::find_active_session_by_token(&state.db_pool, &token_hash).await {
+                Ok(v) => v,
+                Err(_) => return to_response(ErrorResponse::system()),
+            };
+
+            if let Some(ref sess) = s {
+                if sess.expires_at > Utc::now() {
+                    state
+                        .session_cache
+                        .insert(token.clone(), sess.clone())
+                        .await;
+                }
+            }
+
+            s
+        }
     };
 
     let Some(session) = session else {

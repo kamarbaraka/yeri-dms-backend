@@ -94,14 +94,13 @@ pub async fn create(
         correlation_id = %correlation_id,
         app_user_id = user.app_user_id,
         username = %user.username,
-        path = "/group/create",
+        path = "/folder/create",
         "Create file group attempt"
     );
 
     let res = file_group_service::create_file_group(
         &state.config,
         &state.db_pool,
-        state.alfresco_http_client.clone(),
         user.app_user_id,
         payload.name.trim(),
         payload.description.as_deref(),
@@ -401,7 +400,6 @@ fn map_error(err: file_group_service::FileGroupError) -> (StatusCode, Json<Error
         file_group_service::FileGroupError::Forbidden => ErrorResponse::forbidden(),
         file_group_service::FileGroupError::NotFound => ErrorResponse::validation("File group not found"),
         file_group_service::FileGroupError::InvalidState => ErrorResponse::validation("Invalid file group state"),
-        file_group_service::FileGroupError::Unauthorized => ErrorResponse::unauthorized(),
         file_group_service::FileGroupError::System => ErrorResponse::system(),
     }
 }

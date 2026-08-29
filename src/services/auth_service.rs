@@ -2,6 +2,7 @@ use std::net::IpAddr;
 
 use chrono::{Duration as ChronoDuration, Utc};
 use jwt_simple::prelude::*;
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::{
@@ -78,7 +79,11 @@ pub async fn login(
         .authenticate(claims)
         .map_err(|_| AuthError::SystemError)?;
 
-    session_repository::set_session_token(&mut *tx, user_session_id, &token).await?;
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    let token_hash = format!("{:x}", hasher.finalize());
+
+    session_repository::set_session_token(&mut *tx, user_session_id, &token_hash).await?;
     tx.commit().await.map_err(|_| AuthError::DatabaseError)?;
 
     Ok(LoginResult {

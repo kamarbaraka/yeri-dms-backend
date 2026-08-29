@@ -1,21 +1,19 @@
 use crate::{
     config::app_config::AppConfig,
     domain::errors::auth_error::AuthError,
-    integrations::alfresco::cmis_client::{CmisClient, CmisError},
     repositories::{
-        app_user_repository, file_category_repository, file_group_repository, file_store_repository,
+        file_category_repository, file_group_repository, file_store_repository,
     },
 };
-use reqwest::multipart;
 use sqlx::PgPool;
+use std::path::{Path, PathBuf};
+use tokio::fs::OpenOptions;
+use tokio::io::AsyncWriteExt;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FileStoreError {
     #[error("file_exists")]
     FileExists,
-
-    #[error("unauthorized")]
-    Unauthorized,
 
     #[error("forbidden")]
     Forbidden,
@@ -25,6 +23,9 @@ pub enum FileStoreError {
 
     #[error("invalid_state")]
     InvalidState,
+
+    #[error("invalid_file_name")]
+    InvalidFileName,
 
     #[error("system")]
     System,
@@ -47,7 +48,6 @@ pub struct ListResult<T> {
 pub async fn upload_file(
     config: &AppConfig,
     pool: &PgPool,
-    http: reqwest::Client,
     app_user_id: i64,
     is_admin: bool,
     file_name: &str,
@@ -55,8 +55,8 @@ pub async fn upload_file(
     tags: Option<&str>,
     file_group_id: i64,
     file_category_id: Option<i64>,
-    file_part: multipart::Part,
-) -> Result<(), FileStoreError> {
+    temp_file_path: &Path,
+) -> Result<i64, FileStoreError> {
     let group = file_group_repository::find_upload_target_by_id(pool, file_group_id)
         .await
         .map_err(map_auth_err)?
@@ -89,52 +89,103 @@ pub async fn upload_file(
         return Err(FileStoreError::FileExists);
     }
 
-    let cmis_token = app_user_repository::get_cmis_basic_auth_token(pool, app_user_id)
+    let safe_file_name = Path::new(file_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(FileStoreError::InvalidFileName)?;
+
+    if safe_file_name.is_empty() || safe_file_name.contains('/') || safe_file_name.contains('\\') {
+        return Err(FileStoreError::InvalidFileName);
+    }
+
+    let group_rel = group.cmis_path.trim();
+    let group_rel = group_rel.strip_prefix('/').unwrap_or(group_rel);
+    if group_rel.contains("..") {
+        return Err(FileStoreError::System);
+    }
+
+    let group_dir = config.dms.root_dir.join(group_rel);
+    let dest_path: PathBuf = group_dir.join(safe_file_name);
+    let dest_rel_url = format!("/{}/{}", group_rel.trim_end_matches('/'), safe_file_name);
+
+    let md = tokio::fs::metadata(temp_file_path)
         .await
-        .map_err(map_auth_err)?
-        .ok_or(FileStoreError::Unauthorized)?;
+        .map_err(|_| FileStoreError::System)?;
+    let file_size: i64 = md.len().try_into().map_err(|_| FileStoreError::System)?;
 
-    let cmis = CmisClient::new(http, config);
+    let inferred = infer::get_from_path(temp_file_path)
+        .ok()
+        .flatten()
+        .map(|t| t.mime_type().to_string())
+        .unwrap_or_else(|| "application/octet-stream".to_string());
 
-    let uploaded = cmis
-        .upload_document(&cmis_token, &group.cmis_path, file_name, file_part)
-        .await
-        .map_err(map_cmis_err)?;
+    let object_uuid = uuid::Uuid::new_v4();
+    let object_id = object_uuid.to_string();
+    let cmis_store = "fs";
+    let placeholder_url = format!("/pending/{}", object_id);
 
-    let cmis_path = group.cmis_path.trim_matches('/');
-    let file_url = if cmis_path.is_empty() {
-        format!(
-            "/alfresco/api/-default-/public/cmis/versions/1.1/browser/root/{}",
-            uploaded.cmis_stream_name
-        )
-    } else {
-        format!(
-            "/alfresco/api/-default-/public/cmis/versions/1.1/browser/root/{}/{}",
-            cmis_path,
-            uploaded.cmis_stream_name
-        )
-    };
+    let mut tx = pool.begin().await.map_err(|_| FileStoreError::System)?;
 
-    file_store_repository::insert(
-        pool,
+    let file_store_id = file_store_repository::insert(
+        &mut *tx,
         app_user_id,
         file_group_id,
         file_category_id,
-        file_name,
+        safe_file_name,
         description,
         tags,
-        &uploaded.file_type,
-        uploaded.file_size,
-        &file_url,
-        &uploaded.cmis_stream_name,
-        &uploaded.cmis_name,
-        &uploaded.cmis_object_id,
-        &uploaded.cmis_store,
+        &inferred,
+        file_size,
+        &placeholder_url,
+        safe_file_name,
+        safe_file_name,
+        object_uuid,
+        cmis_store,
     )
     .await
     .map_err(map_auth_err)?;
 
-    Ok(())
+    tokio::fs::create_dir_all(&group_dir)
+        .await
+        .map_err(|_| FileStoreError::System)?;
+
+    let mut dest = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&dest_path)
+        .await
+        .map_err(|_| FileStoreError::FileExists)?;
+
+    let mut src = tokio::fs::File::open(temp_file_path)
+        .await
+        .map_err(|_| FileStoreError::System)?;
+
+    if tokio::io::copy(&mut src, &mut dest)
+        .await
+        .map_err(|_| FileStoreError::System)?
+        != md.len()
+    {
+        let _ = tokio::fs::remove_file(&dest_path).await;
+        let _ = tx.rollback().await;
+        return Err(FileStoreError::System);
+    }
+
+    if dest.flush().await.is_err() {
+        let _ = tokio::fs::remove_file(&dest_path).await;
+        let _ = tx.rollback().await;
+        return Err(FileStoreError::System);
+    }
+
+    file_store_repository::set_file_url(&mut *tx, file_store_id, &dest_rel_url, app_user_id)
+        .await
+        .map_err(map_auth_err)?;
+
+    if let Err(_) = tx.commit().await {
+        let _ = tokio::fs::remove_file(&dest_path).await;
+        return Err(FileStoreError::System);
+    }
+
+    Ok(file_store_id)
 }
 
 pub async fn list_files(
@@ -182,13 +233,13 @@ pub async fn list_files(
 }
 
 pub async fn get_file_details(
-    config: &AppConfig,
+    _config: &AppConfig,
     pool: &PgPool,
     app_user_id: i64,
     is_admin: bool,
     file_store_id: i64,
-) -> Result<FileDetailsWithAccessToken, FileStoreError> {
-    let mut file = file_store_repository::find_details_active_by_id(pool, file_store_id)
+) -> Result<file_store_repository::FileStoreDetails, FileStoreError> {
+    let file = file_store_repository::find_details_active_by_id(pool, file_store_id)
         .await
         .map_err(map_auth_err)?
         .ok_or(FileStoreError::NotFound)?;
@@ -197,24 +248,7 @@ pub async fn get_file_details(
         return Err(FileStoreError::Forbidden);
     }
 
-    let host = config.alfresco_base_url();
-    file.file_url = format!("{}{}", host.trim_end_matches('/'), file.file_url);
-
-    let token = app_user_repository::get_cmis_basic_auth_token(pool, app_user_id)
-        .await
-        .map_err(map_auth_err)?
-        .ok_or(FileStoreError::Unauthorized)?;
-
-    Ok(FileDetailsWithAccessToken {
-        file,
-        file_access_token: token,
-    })
-}
-
-#[derive(Debug, Clone)]
-pub struct FileDetailsWithAccessToken {
-    pub file: file_store_repository::FileStoreDetails,
-    pub file_access_token: String,
+    Ok(file)
 }
 
 pub async fn delete_file(
@@ -251,15 +285,5 @@ fn map_auth_err(e: AuthError) -> FileStoreError {
     match e {
         AuthError::DatabaseError => FileStoreError::System,
         _ => FileStoreError::System,
-    }
-}
-
-fn map_cmis_err(e: CmisError) -> FileStoreError {
-    match e {
-        CmisError::Unauthorized => FileStoreError::Unauthorized,
-        CmisError::Conflict => FileStoreError::FileExists,
-        CmisError::UnexpectedStatus(_) => FileStoreError::System,
-        CmisError::Http => FileStoreError::System,
-        CmisError::InvalidResponse => FileStoreError::System,
     }
 }

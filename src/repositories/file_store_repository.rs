@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
-use sqlx::{PgPool, Row};
+use sqlx::{Executor, PgPool, Postgres, Row};
+use uuid::Uuid;
 
 use crate::domain::errors::auth_error::AuthError;
 
@@ -62,8 +63,8 @@ pub async fn exists_active_by_name_in_group(
     Ok(row.is_some())
 }
 
-pub async fn insert(
-    pool: &PgPool,
+pub async fn insert<'e, E>(
+    executor: E,
     app_user_id: i64,
     file_group_id: i64,
     file_category_id: Option<i64>,
@@ -75,9 +76,12 @@ pub async fn insert(
     file_url: &str,
     cmis_stream_name: &str,
     cmis_name: &str,
-    cmis_object_id: &str,
+    cmis_object_id: Uuid,
     cmis_store: &str,
-) -> Result<i64, AuthError> {
+) -> Result<i64, AuthError>
+where
+    E: Executor<'e, Database = Postgres>,
+{
     let row = sqlx::query(
         r#"
         INSERT INTO dmsapp.file_store (
@@ -115,12 +119,50 @@ pub async fn insert(
     .bind(cmis_store)
     .bind(app_user_id)
     .bind(app_user_id)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
-    .map_err(|_| AuthError::DatabaseError)?;
+    .map_err(|e| {
+        tracing::error!(
+            event = "file_store_insert_failed",
+            app_user_id,
+            file_group_id,
+            name = %name,
+            error = %e,
+            "File store insert failed"
+        );
+        AuthError::DatabaseError
+    })?;
 
     row.try_get::<i64, _>("file_store_id")
         .map_err(|_| AuthError::DatabaseError)
+}
+
+pub async fn set_file_url<'e, E>(
+    executor: E,
+    file_store_id: i64,
+    file_url: &str,
+    updated_by: i64,
+) -> Result<u64, AuthError>
+where
+    E: Executor<'e, Database = Postgres>,
+{
+    let res = sqlx::query(
+        r#"
+        UPDATE dmsapp.file_store
+        SET file_url = $2,
+            updated_at = CURRENT_TIMESTAMP,
+            updated_by = $3
+        WHERE file_store_id = $1
+        "#,
+    )
+    .bind(file_store_id)
+    .bind(file_url)
+    .bind(updated_by)
+    .execute(executor)
+    .await
+    .map_err(|_| AuthError::DatabaseError)?;
+
+    Ok(res.rows_affected())
 }
 
 pub async fn count_active_all(pool: &PgPool) -> Result<i64, AuthError> {

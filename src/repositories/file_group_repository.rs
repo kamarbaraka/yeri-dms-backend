@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
-use sqlx::{PgPool, Row};
+use sqlx::{Executor, PgPool, Postgres, Row};
+use uuid::Uuid;
 
 use crate::domain::errors::auth_error::AuthError;
 
@@ -36,15 +37,18 @@ pub struct FileGroupUploadTarget {
     pub cmis_path: String,
 }
 
-pub async fn insert(
-    pool: &PgPool,
+pub async fn insert<'e, E>(
+    executor: E,
     app_user_id: i64,
     name: &str,
     description: Option<&str>,
-    cmis_object_id: &str,
+    cmis_object_id: Uuid,
     cmis_path: &str,
     cmis_name: &str,
-) -> Result<Option<i64>, AuthError> {
+) -> Result<Option<i64>, AuthError>
+where
+    E: Executor<'e, Database = Postgres>,
+{
     let row = sqlx::query(
         r#"
         INSERT INTO dmsapp.file_group (
@@ -69,9 +73,18 @@ pub async fn insert(
     .bind(cmis_name)
     .bind(app_user_id)
     .bind(app_user_id)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
-    .map_err(|_| AuthError::DatabaseError)?;
+    .map_err(|e| {
+        tracing::error!(
+            event = "file_group_insert_failed",
+            app_user_id,
+            name = %name,
+            error = %e,
+            "File group insert failed"
+        );
+        AuthError::DatabaseError
+    })?;
 
     let Some(row) = row else {
         return Ok(None);
